@@ -1,0 +1,6 @@
+{
+  "name": "DevWriter Portfolio & Blog",
+  "description": "Professional portfolio and blog platform inspired by writer and developer portfolios, featuring interactive project showcases, blog reader, contact form, and AI content assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
