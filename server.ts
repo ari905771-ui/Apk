@@ -10,7 +10,7 @@ import path from 'path';
 dotenv.config();
 
 const app = express();
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '4mb' }));
 
 const PORT = 3000;
 const OWNER_EMAIL = 'ari905771@gmail.com';
@@ -121,7 +121,16 @@ async function verifyOwnerRequest(
   }
 }
 
-const FREE_TEXT_MODELS = ['gemini-3.5-flash-lite', 'gemini-helium'] as const;
+const FREE_TEXT_MODELS = [
+  'gemini-helium',
+  'gemini-3.5-flash-lite',
+  'gemini-4-hydrogen',
+] as const;
+
+interface CopilotTurn {
+  role: 'user' | 'assistant';
+  text: string;
+}
 
 function getErrorStatus(error: unknown): number | undefined {
   if (!error || typeof error !== 'object') return undefined;
@@ -143,7 +152,18 @@ function isTransientError(error: unknown): boolean {
   return /503|504|overloaded|unavailable/i.test(msg);
 }
 
-async function generateWithFallback(input: string, systemInstruction: string): Promise<string> {
+function buildConversationInput(prompt: string, history: CopilotTurn[]): string {
+  if (history.length === 0) return prompt;
+  const transcript = history
+    .map((turn) => `${turn.role === 'user' ? 'Pengguna' : 'Copilot'}:\n${turn.text}`)
+    .join('\n\n---\n\n');
+  return `Riwayat percakapan sebelumnya:\n${transcript}\n\n---\n\nPermintaan terbaru:\n${prompt}`;
+}
+
+async function generateWithFallback(
+  input: string,
+  systemInstruction: string
+): Promise<string> {
   let lastError: unknown;
 
   for (const model of FREE_TEXT_MODELS) {
@@ -160,12 +180,12 @@ async function generateWithFallback(input: string, systemInstruction: string): P
         lastError = err;
         if (isRateLimitError(err)) {
           console.warn(
-            `Gemini rate limit on ${model}; trying fallback model if available.`
+            `Gemini rate limit on ${model}; rotating to next free fallback model.`
           );
           break;
         }
         if (isTransientError(err) && attempt === 0) {
-          await new Promise((resolve) => setTimeout(resolve, 600));
+          await new Promise((resolve) => setTimeout(resolve, 650));
           continue;
         }
         throw err;
@@ -185,13 +205,28 @@ app.post('/api/ai/generate', async (req, res) => {
     const rawType = typeof req.body?.type === 'string' ? req.body.type : 'terminal';
     const rawSkill = typeof req.body?.skill === 'string' ? req.body.skill.toLowerCase() : 'general';
     const rawContext = typeof req.body?.context === 'string' ? req.body.context : '';
+    const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
 
     if (typeof rawPrompt !== 'string' || !rawPrompt.trim()) {
       return res.status(400).json({ error: 'Prompt wajib diisi.' });
     }
 
-    const prompt = rawPrompt.trim().slice(0, 6000);
-    const context = rawContext.trim().slice(0, 6000);
+    const prompt = rawPrompt.trim().slice(0, 32000);
+    const context = rawContext.trim().slice(0, 32000);
+    const history: CopilotTurn[] = (rawHistory as unknown[])
+      .filter(
+        (item): item is { role: unknown; text: unknown } =>
+          Boolean(item) && typeof item === 'object'
+      )
+      .slice(-12)
+      .map(
+        (item): CopilotTurn => ({
+          role: item.role === 'assistant' ? 'assistant' : 'user',
+          text: typeof item.text === 'string' ? item.text.trim().slice(0, 8000) : '',
+        })
+      )
+      .filter((item: CopilotTurn) => item.text.length > 0);
+
     const type = ALLOWED_TYPES.has(rawType) ? rawType : 'terminal';
     const skillGuide = SKILL_INSTRUCTIONS[rawSkill] ?? SKILL_INSTRUCTIONS.general;
 
@@ -201,7 +236,7 @@ app.post('/api/ai/generate', async (req, res) => {
       });
     }
 
-    let systemInstruction = `Anda adalah Coby, asisten AI pribadi milik pemilik Web Aridop (${OWNER_EMAIL}) di dalam terminal workspace. Web Aridop memiliki Studio Game 3D, sehingga pengembangan game (karakter, musuh/AI, level, fisika, model 3D, Three.js, Unity, Godot) sepenuhnya berada dalam cakupan bantuan Anda. Jawab dalam Bahasa Indonesia yang ringkas, jelas, dan langsung siap dipakai seperti keluaran terminal. ${skillGuide} Tolak permintaan yang berkaitan dengan peretasan, eksploitasi, atau akses tidak sah ke sistem atau situs web lain.`;
+    let systemInstruction = `Anda adalah Coby Copilot, asisten AI coding & workspace pribadi milik pemilik Web Aridop (${OWNER_EMAIL}). Anda mendukung penuh penulisan kode lengkap, arsitektur aplikasi, build Android (Android 10 hingga 17+ / API 29-37), pengembangan game 3D (karakter, musuh/AI, level, fisika, Three.js, Unity, Godot), serta debugging. Jawab dalam Bahasa Indonesia yang jelas, lengkap, dan langsung siap dipakai. ${skillGuide} Tolak permintaan yang berkaitan dengan peretasan, eksploitasi, atau akses tidak sah ke sistem atau situs web lain.`;
 
     if (type === 'bio') {
       systemInstruction =
@@ -214,9 +249,10 @@ app.post('/api/ai/generate', async (req, res) => {
         'Anda adalah Coby, penulis teknis. Tulis deskripsi proyek singkat dan padat (2-3 kalimat) yang menonjolkan tujuan dan manfaat proyek dalam Bahasa Indonesia.';
     }
 
-    const input = context
+    const combinedPrompt = context
       ? `Konteks workspace saat ini:\n${context}\n\nPermintaan pengguna:\n${prompt}`
       : prompt;
+    const input = buildConversationInput(combinedPrompt, history);
 
     const result = await generateWithFallback(input, systemInstruction);
     if (!result) {

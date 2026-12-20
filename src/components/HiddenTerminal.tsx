@@ -261,7 +261,7 @@ export function HiddenTerminal({
     ];
 
     if (targetFile?.textPreview) {
-      parts.push(`Isi berkas "${targetFile.name}":\n${targetFile.textPreview.slice(0, 3500)}`);
+      parts.push(`Isi berkas "${targetFile.name}":\n${targetFile.textPreview.slice(0, 12000)}`);
     }
 
     return parts.join('\n');
@@ -277,6 +277,14 @@ export function HiddenTerminal({
     setBusy(true);
     try {
       const idToken = await user.getIdToken();
+      const history = lines
+        .filter((l) => l.kind === 'input' || l.kind === 'ai')
+        .slice(-10)
+        .map((l) => ({
+          role: l.kind === 'ai' ? 'assistant' : 'user',
+          text: l.kind === 'input' ? l.text.replace(/^\$\s*/, '') : l.text,
+        }));
+
       const res = await fetch('/api/ai/generate', {
         method: 'POST',
         headers: {
@@ -288,6 +296,7 @@ export function HiddenTerminal({
           type: 'terminal',
           skill,
           context: buildWorkspaceContext(targetFile),
+          history,
         }),
       });
       const data = await res.json();
@@ -400,11 +409,12 @@ export function HiddenTerminal({
 
     pushLines([{ kind: 'input', text: `$ ${trimmed}` }]);
 
-    // Direct skill shortcut commands: py <tanya>, java <tanya>, sql <tanya>, etc.
+    // Direct skill shortcut commands: py <tanya>, java <tanya>, copilot <tanya>, etc.
     const shortcutSkill = COBY_ALIAS_MAP[cmd];
     if (shortcutSkill && cmd !== 'umum' && cmd !== 'general' && argText) {
-      setActiveSkill(shortcutSkill);
-      void askCoby(argText, shortcutSkill);
+      const effectiveSkill = cmd === 'copilot' || cmd === 'ai' ? activeSkill : shortcutSkill;
+      setActiveSkill(effectiveSkill);
+      void askCoby(argText, effectiveSkill);
       return;
     }
 
@@ -414,14 +424,15 @@ export function HiddenTerminal({
           {
             kind: 'output',
             text: [
-              'Skill Coby (khusus akun pemilik):',
+              'Coby Copilot Gratis (multi-turn, khusus akun pemilik):',
+              '  copilot <tugas>        Tanya Coby Copilot langsung dengan riwayat chat aktif',
               '  skills                 Daftar seluruh skill bahasa & engineering Coby',
               '  skill <nama>           Ganti skill aktif (python|java|js|sql|go|php|cpp|web|mobile|kt|android|ios|game|debug|review|umum)',
               '  py <tugas>             Tanya Coby dengan skill Python',
               '  java <tugas>           Tanya Coby dengan skill Java',
               '  js <tugas>             Tanya Coby dengan skill JavaScript / TypeScript',
               '  sql <tugas>            Tanya Coby dengan skill SQL',
-              '  mobile|kt|android|ios  Skill pengembangan aplikasi mobile (Kotlin, Android, Swift)',
+              '  mobile|kt|android|ios  Skill pengembangan aplikasi mobile (Android 10 - 17+, Kotlin, Swift)',
               '  game <tugas>           Skill Game & 3D (karakter, musuh/AI, fisika, Three.js, Unity, Godot)',
               '  go|php|cpp|web <tugas> Shortcut skill lainnya',
               '  debug|review <kode>    Bantu lacak bug atau tinjau kualitas kode',
@@ -759,7 +770,10 @@ export function HiddenTerminal({
         <div className="flex items-center justify-between gap-4 px-4 py-3 border-b border-zinc-800 bg-[#141416]">
           <div className="flex items-center gap-2 text-xs font-mono text-zinc-200 min-w-0">
             <Sparkles className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-            <span className="truncate">Terminal &amp; Coby — {profile.siteName}</span>
+            <span className="truncate">Terminal &amp; Coby Copilot — {profile.siteName}</span>
+            <span className="hidden sm:inline-block px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-sans font-medium text-emerald-300 shrink-0">
+              Copilot Gratis
+            </span>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">

@@ -1,4 +1,4 @@
-name: Auto Build Web & Android APK
+name: Auto Build Web & Android APK (Android 10 - 17+)
 
 on:
   workflow_dispatch:
@@ -55,7 +55,7 @@ jobs:
           path: dist
 
   build-apk:
-    name: Build APK & Publish Release
+    name: Build APK (Android 10 - 17+) & Publish Release
     needs: verify-web
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -80,11 +80,23 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Accept Android SDK Licenses
+      - name: Accept Licenses & Install Newest Android SDK (up to API 37)
         run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
           if command -v sdkmanager >/dev/null 2>&1; then
             yes | sdkmanager --licenses >/dev/null 2>&1 || true
+            AVAILABLE=$(sdkmanager --list 2>/dev/null || true)
+            if echo "$AVAILABLE" | grep -q "platforms;android-37"; then
+              sdkmanager "platforms;android-37" "build-tools;37.0.0" >/dev/null 2>&1 || true
+            fi
+            if echo "$AVAILABLE" | grep -q "platforms;android-36"; then
+              sdkmanager "platforms;android-36" "build-tools;36.0.0" >/dev/null 2>&1 || true
+            fi
+            if echo "$AVAILABLE" | grep -q "platforms;android-35"; then
+              sdkmanager "platforms;android-35" "build-tools;35.0.0" >/dev/null 2>&1 || true
+            fi
           fi
+          ls -la "$SDK_ROOT/platforms" || true
 
       - name: Install web dependencies & build
         run: |
@@ -94,10 +106,33 @@ jobs:
       - name: Install Capacitor 7 CLI & Android runtime
         run: npm install --no-save @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
 
-      - name: Generate Android project & sync assets
+      - name: Generate Android project (Android 10 minSdk 29 to 17+) & sync assets
         run: |
           rm -rf android
           npx cap add android
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const sdkRoot = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || "";
+            const platformsDir = sdkRoot ? path.join(sdkRoot, "platforms") : "";
+            let maxApi = 35;
+            if (platformsDir && fs.existsSync(platformsDir)) {
+              const nums = fs.readdirSync(platformsDir)
+                .map((d) => /^android-(\d+)$/.exec(d))
+                .filter(Boolean)
+                .map((m) => Number(m[1]))
+                .filter((n) => n >= 35 && n <= 38);
+              if (nums.length > 0) maxApi = Math.max(...nums);
+            }
+            const varsPath = path.resolve("android/variables.gradle");
+            let content = fs.readFileSync(varsPath, "utf8");
+            content = content
+              .replace(/minSdkVersion\s*=\s*\d+/g, "minSdkVersion = 29")
+              .replace(/compileSdkVersion\s*=\s*\d+/g, "compileSdkVersion = " + maxApi)
+              .replace(/targetSdkVersion\s*=\s*\d+/g, "targetSdkVersion = " + maxApi);
+            fs.writeFileSync(varsPath, content);
+            console.log("Configured Android SDK:", { minSdkVersion: 29, compileSdkVersion: maxApi, targetSdkVersion: maxApi });
+          '
           npx cap sync android
 
       - name: Build Debug APK
@@ -146,7 +181,8 @@ jobs:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: Web Aridop ${{ steps.meta.outputs.tag }}
           body: |
-            Build otomatis **Web Aridop** (`public/web-aridop.apk`).
+            Build APK otomatis untuk **Web Aridop** (`public/web-aridop.apk`).
+            Kompatibel dengan **Android 10 hingga Android 17+** (`minSdkVersion = 29`).
           files: public/web-aridop.apk
           overwrite_files: true
           make_latest: 'true'

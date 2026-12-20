@@ -190,6 +190,8 @@ export const COBY_ALIAS_MAP: Record<string, CobySkillId> = {
   unity: 'gamedev',
   godot: 'gamedev',
   unreal: 'gamedev',
+  copilot: 'general',
+  ai: 'general',
   debug: 'debug',
   fix: 'debug',
   review: 'review',
