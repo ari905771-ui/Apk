@@ -93,6 +93,7 @@ interface UploadedAssetMeta {
 interface GameStudio3DProps {
   accentButtonClass: string;
   isOwner?: boolean;
+  isSignedIn?: boolean;
   onViewCatalog?: () => void;
   onLoginClick?: () => void;
   onNotify: (message: string, kind?: 'success' | 'error') => void;
@@ -178,6 +179,7 @@ function applyPrimaryColor(
 export function GameStudio3D({
   accentButtonClass,
   isOwner = false,
+  isSignedIn = false,
   onViewCatalog,
   onLoginClick,
   onNotify,
@@ -1310,28 +1312,28 @@ export function GameStudio3D({
         className="sr-only"
       />
 
-      {!isOwner && (
-        <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <p className="text-rose-200">
-            <span className="font-semibold">Status Akun: Bukan Admin.</span> Studio 3D tetap dapat diuji langsung. Paket blueprint &amp; aset lengkap tersedia di Katalog Bahan.
+      {!isOwner && !isSignedIn && (
+        <div className="rounded-xl bg-zinc-900/90 border border-zinc-800 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <p className="text-zinc-300">
+            Studio Game 3D terbuka untuk diuji. Masuk dengan Google untuk membuka Coby &amp; skill tambahan, atau lihat Katalog Skill.
           </p>
           <div className="flex items-center gap-2 shrink-0">
             {onViewCatalog && (
               <button
                 type="button"
                 onClick={onViewCatalog}
-                className="px-3 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-100 font-medium"
+                className="px-3 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 font-medium"
               >
-                Lihat Katalog
+                Katalog Skill
               </button>
             )}
             {onLoginClick && (
               <button
                 type="button"
                 onClick={onLoginClick}
-                className="px-3 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-100 font-medium"
+                className={`px-3 py-1 rounded-lg font-medium ${accentButtonClass}`}
               >
-                Login Admin
+                Login Google
               </button>
             )}
           </div>

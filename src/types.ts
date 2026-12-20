@@ -1,4 +1,4 @@
-export type TabId = 'about' | 'portfolio' | 'blog' | 'studio' | 'files' | 'contact';
+export type TabId = 'about' | 'portfolio' | 'blog' | 'studio' | 'files' | 'gmail' | 'contact';
 
 export type ThemeAccent = 'cobalt' | 'emerald' | 'amber' | 'rose';
 
@@ -13,6 +13,8 @@ export interface BackgroundSettings {
   photoRotateGlobe: boolean;
 }
 
+import type { PurchasableItemId } from './data/cobySkills';
+
 export interface CatalogItem {
   id: string;
   title: string;
@@ -20,13 +22,11 @@ export interface CatalogItem {
   price: string;
   summary: string;
   highlights: string[];
-  skillId?: string;
+  skillId?: PurchasableItemId;
 }
 
 export interface SocialLinks {
   instagram: string;
-  facebook: string;
-  twitter: string;
   telegram: string;
 }
 

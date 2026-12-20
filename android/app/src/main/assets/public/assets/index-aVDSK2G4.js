@@ -20811,6 +20811,9 @@ async function _getAndClearPendingRedirectStatus(resolver, auth) {
 	await persistence._remove(key);
 	return hasPendingRedirect;
 }
+async function _setPendingRedirectStatus(resolver, auth) {
+	return resolverPersistence(resolver)._set(pendingRedirectKey(auth), "true");
+}
 function _overrideRedirectResult(auth, result) {
 	redirectOutcomeMap.set(auth._key(), result);
 }
@@ -20836,6 +20839,107 @@ function pendingRedirectKey(auth) {
 * See the License for the specific language governing permissions and
 * limitations under the License.
 */
+/**
+* Authenticates a Firebase client using a full-page redirect flow.
+*
+* @remarks
+* To handle the results and errors for this operation, refer to {@link getRedirectResult}.
+* Follow the {@link https://firebase.google.com/docs/auth/web/redirect-best-practices
+* | best practices} when using {@link signInWithRedirect}.
+*
+* This method does not work in a Node.js environment or with {@link Auth} instances created with a
+* {@link @firebase/app#FirebaseServerApp}.
+*
+* @example
+* ```javascript
+* // Sign in using a redirect.
+* const provider = new FacebookAuthProvider();
+* // You can add additional scopes to the provider:
+* provider.addScope('user_birthday');
+* // Start a sign in process for an unauthenticated user.
+* await signInWithRedirect(auth, provider);
+* // This will trigger a full page redirect away from your app
+*
+* // After returning from the redirect when your app initializes you can obtain the result
+* const result = await getRedirectResult(auth);
+* if (result) {
+*   // This is the signed-in user
+*   const user = result.user;
+*   // This gives you a Facebook Access Token.
+*   const credential = provider.credentialFromResult(auth, result);
+*   const token = credential.accessToken;
+* }
+* // As this API can be used for sign-in, linking and reauthentication,
+* // check the operationType to determine what triggered this redirect
+* // operation.
+* const operationType = result.operationType;
+* ```
+*
+* @param auth - The {@link Auth} instance.
+* @param provider - The provider to authenticate. The provider has to be an {@link OAuthProvider}.
+* Non-OAuth providers like {@link EmailAuthProvider} will throw an error.
+* @param resolver - An instance of {@link PopupRedirectResolver}, optional
+* if already supplied to {@link initializeAuth} or provided by {@link getAuth}.
+*
+* @public
+*/
+function signInWithRedirect(auth, provider, resolver) {
+	return _signInWithRedirect(auth, provider, resolver);
+}
+async function _signInWithRedirect(auth, provider, resolver) {
+	if (_isFirebaseServerApp(auth.app)) return Promise.reject(_serverAppCurrentUserOperationNotSupportedError(auth));
+	const authInternal = _castAuth(auth);
+	_assertInstanceOf(auth, provider, FederatedAuthProvider);
+	await authInternal._initializationPromise;
+	const resolverInternal = _withDefaultResolver(authInternal, resolver);
+	await _setPendingRedirectStatus(resolverInternal, authInternal);
+	return resolverInternal._openRedirect(authInternal, provider, "signInViaRedirect");
+}
+/**
+* Returns a {@link UserCredential} from the redirect-based sign-in flow.
+*
+* @remarks
+* If sign-in succeeded, returns the signed in user. If sign-in was unsuccessful, fails with an
+* error. If no redirect operation was called, returns `null`.
+*
+* This method does not work in a Node.js environment or with {@link Auth} instances created with a
+* {@link @firebase/app#FirebaseServerApp}.
+*
+* @example
+* ```javascript
+* // Sign in using a redirect.
+* const provider = new FacebookAuthProvider();
+* // You can add additional scopes to the provider:
+* provider.addScope('user_birthday');
+* // Start a sign in process for an unauthenticated user.
+* await signInWithRedirect(auth, provider);
+* // This will trigger a full page redirect away from your app
+*
+* // After returning from the redirect when your app initializes you can obtain the result
+* const result = await getRedirectResult(auth);
+* if (result) {
+*   // This is the signed-in user
+*   const user = result.user;
+*   // This gives you a Facebook Access Token.
+*   const credential = provider.credentialFromResult(auth, result);
+*   const token = credential.accessToken;
+* }
+* // As this API can be used for sign-in, linking and reauthentication,
+* // check the operationType to determine what triggered this redirect
+* // operation.
+* const operationType = result.operationType;
+* ```
+*
+* @param auth - The {@link Auth} instance.
+* @param resolver - An instance of {@link PopupRedirectResolver}, optional
+* if already supplied to {@link initializeAuth} or provided by {@link getAuth}.
+*
+* @public
+*/
+async function getRedirectResult(auth, resolver) {
+	await _castAuth(auth)._initializationPromise;
+	return _getRedirectResult(auth, resolver, false);
+}
 async function _getRedirectResult(auth, resolverExtern, bypassAuthState = false) {
 	if (_isFirebaseServerApp(auth.app)) return Promise.reject(_serverAppCurrentUserOperationNotSupportedError(auth));
 	const authInternal = _castAuth(auth);
@@ -22035,16 +22139,6 @@ var Eye = createLucideIcon("eye", [["path", {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
-var Facebook = createLucideIcon("facebook", [["path", {
-	d: "M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z",
-	key: "1jg4f8"
-}]]);
-/**
-* @license lucide-react v0.546.0 - ISC
-*
-* This source code is licensed under the ISC license.
-* See the LICENSE file in the root directory of this source tree.
-*/
 var FileArchive = createLucideIcon("file-archive", [
 	["path", {
 		d: "M10 12v-1",
@@ -22240,6 +22334,19 @@ var Image$1 = createLucideIcon("image", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Inbox = createLucideIcon("inbox", [["polyline", {
+	points: "22 12 16 12 14 15 10 15 8 12 2 12",
+	key: "o97t9d"
+}], ["path", {
+	d: "M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z",
+	key: "oot6mr"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Instagram = createLucideIcon("instagram", [
 	["rect", {
 		width: "20",
@@ -22356,6 +22463,36 @@ var MailCheck = createLucideIcon("mail-check", [
 		key: "1b14m6"
 	}]
 ]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var MailOpen = createLucideIcon("mail-open", [["path", {
+	d: "M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z",
+	key: "1jhwl8"
+}], ["path", {
+	d: "m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10",
+	key: "1qfld7"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Mail = createLucideIcon("mail", [["path", {
+	d: "m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7",
+	key: "132q7q"
+}], ["rect", {
+	x: "2",
+	y: "4",
+	width: "20",
+	height: "16",
+	rx: "2",
+	key: "izxlao"
+}]]);
 /**
 * @license lucide-react v0.546.0 - ISC
 *
@@ -22495,6 +22632,19 @@ var RefreshCw = createLucideIcon("refresh-cw", [
 		key: "1cv678"
 	}]
 ]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Reply = createLucideIcon("reply", [["path", {
+	d: "M20 18v-2a4 4 0 0 0-4-4H4",
+	key: "5vmcpk"
+}], ["path", {
+	d: "m9 17-5-5 5-5",
+	key: "nvlc11"
+}]]);
 /**
 * @license lucide-react v0.546.0 - ISC
 *
@@ -22698,6 +22848,19 @@ var Sparkles = createLucideIcon("sparkles", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var SquarePen = createLucideIcon("square-pen", [["path", {
+	d: "M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7",
+	key: "1m0v6g"
+}], ["path", {
+	d: "M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z",
+	key: "ohrbg2"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var SquareTerminal = createLucideIcon("square-terminal", [
 	["path", {
 		d: "m7 11 2-2-2-2",
@@ -22765,6 +22928,26 @@ var Trash2 = createLucideIcon("trash-2", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var TriangleAlert = createLucideIcon("triangle-alert", [
+	["path", {
+		d: "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3",
+		key: "wmoenq"
+	}],
+	["path", {
+		d: "M12 9v4",
+		key: "juzpu7"
+	}],
+	["path", {
+		d: "M12 17h.01",
+		key: "p32p05"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Trophy = createLucideIcon("trophy", [
 	["path", {
 		d: "M10 14.66v1.626a2 2 0 0 1-.976 1.696A5 5 0 0 0 7 21.978",
@@ -22797,16 +22980,6 @@ var Trophy = createLucideIcon("trophy", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
-var Twitter = createLucideIcon("twitter", [["path", {
-	d: "M22 4s-.7 2.1-2 3.4c1.6 10-9.4 17.3-18 11.6 2.2.1 4.4-.6 6-2C3 15.5.5 9.6 3 5c2.2 2.6 5.6 4.1 9 4-.9-4.2 4-6.6 7-3.8 1.1 0 3-1.2 3-1.2z",
-	key: "pff0z6"
-}]]);
-/**
-* @license lucide-react v0.546.0 - ISC
-*
-* This source code is licensed under the ISC license.
-* See the LICENSE file in the root directory of this source tree.
-*/
 var Upload = createLucideIcon("upload", [
 	["path", {
 		d: "M12 3v12",
@@ -22819,6 +22992,28 @@ var Upload = createLucideIcon("upload", [
 	["path", {
 		d: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4",
 		key: "ih7n3h"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var UserCheck = createLucideIcon("user-check", [
+	["path", {
+		d: "m16 11 2 2 4-4",
+		key: "9rsbq5"
+	}],
+	["path", {
+		d: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2",
+		key: "1yyitq"
+	}],
+	["circle", {
+		cx: "9",
+		cy: "7",
+		r: "4",
+		key: "nufk8"
 	}]
 ]);
 /**
@@ -22892,10 +23087,8 @@ var DEFAULT_PROFILE = {
 	location: "Bandung, Indonesia",
 	cvFileId: null,
 	socials: {
-		instagram: "https://instagram.com/dicoding",
-		facebook: "https://facebook.com/dicoding",
-		twitter: "https://twitter.com/dicoding",
-		telegram: "https://t.me/dicoding"
+		instagram: "https://www.instagram.com/rvlsiari?dmpr=MTEyNTY2NGxudDJ3dw==",
+		telegram: "https://t.me/Ari1927Ahoy"
 	}
 };
 var DEFAULT_PROJECTS = [
@@ -23027,15 +23220,80 @@ var DEFAULT_BACKGROUND = {
 };
 var STORE_CATALOG = [
 	{
+		id: "cat-python",
+		title: "Skill Python Tanpa Batas",
+		category: "Skill Coby #1",
+		price: "Rp 75.000",
+		summary: "Buka akses penuh skill Python tanpa potongan 90 kredit per pertanyaan (bebas batas 200 token uji coba).",
+		highlights: [
+			"Akses Python AI tanpa potong kredit",
+			"Skrip otomasi, data CSV & backend FastAPI/Django",
+			"Khusus membuka item Python saja"
+		],
+		skillId: "python"
+	},
+	{
+		id: "cat-studio3d",
+		title: "Paket Studio Game 3D & Aset Blueprint",
+		category: "Game Development",
+		price: "Rp 250.000",
+		summary: "Buka fitur Studio Game 3D beserta skill Coby Game & 3D, preset arena, serta impor model FBX, XPS & GLB.",
+		highlights: [
+			"Membuka tab Studio 3D & editor level",
+			"Membuka skill Coby Game & 3D",
+			"Panduan impor FBX, XPS (.mesh.ascii/.xps) & GLB"
+		],
+		skillId: "gamedev"
+	},
+	{
+		id: "cat-files",
+		title: "Paket Upload & File Vault",
+		category: "Manajemen Berkas",
+		price: "Rp 100.000",
+		summary: "Buka fitur Upload & Berkas untuk mengunggah dokumen, PDF, gambar, serta memasang CV di portofolio.",
+		highlights: [
+			"Membuka penuh tab Berkas (File Vault)",
+			"Analisis dokumen & pratinjau file instan",
+			"Khusus membuka item Berkas saja"
+		],
+		skillId: "files"
+	},
+	{
+		id: "cat-gmail",
+		title: "Paket Integrasi Gmail Workspace",
+		category: "Produktivitas Email",
+		price: "Rp 125.000",
+		summary: "Buka tab Gmail di Web Aridop & APK untuk membaca, mencari, membalas, serta mengirim email langsung.",
+		highlights: [
+			"Membuka penuh tab Gmail Workspace",
+			"Baca, cari, balas & kirim email terkonfirmasi",
+			"Khusus membuka item Gmail saja"
+		],
+		skillId: "gmail"
+	},
+	{
+		id: "cat-secdef",
+		title: "Skill Hecking Defensif & Keamanan",
+		category: "Cybersecurity",
+		price: "Rp 100.000",
+		summary: "Audit OWASP Top 10, pengerasan keamanan API & Android APK, serta simulasi CTF defensif.",
+		highlights: [
+			"Membuka skill Hecking & Keamanan di Coby",
+			"Checklist audit keamanan Web & APK Android",
+			"Khusus membuka item Hecking Defensif saja"
+		],
+		skillId: "secdef"
+	},
+	{
 		id: "cat-android",
 		title: "Paket Android Kotlin & Jetpack Compose",
 		category: "Mobile Development",
 		price: "Rp 150.000",
-		summary: "Materi terstruktur, contoh source code siap pakai, dan panduan arsitektur aplikasi Android modern.",
+		summary: "Buka skill Android & contoh arsitektur Jetpack Compose, ViewModel, dan REST API modern.",
 		highlights: [
-			"Fundamental pengembangan aplikasi mobile",
-			"Kotlin OOP, Null Safety & Coroutines",
-			"Komponen UI & state Jetpack Compose"
+			"Membuka skill Android Developer di Coby",
+			"Komponen UI & state Jetpack Compose",
+			"Target Android 10 hingga 17+ (API 29-37)"
 		],
 		skillId: "android"
 	},
@@ -23044,37 +23302,24 @@ var STORE_CATALOG = [
 		title: "Paket iOS Swift & SwiftUI",
 		category: "Mobile Development",
 		price: "Rp 150.000",
-		summary: "Koleksi modul praktik Swift dan template antarmuka SwiftUI untuk membangun aplikasi iOS modern.",
+		summary: "Buka skill iOS / Swift beserta koleksi modul praktik Swift dan template antarmuka SwiftUI.",
 		highlights: [
-			"Struktur proyek & alur kerja Xcode",
+			"Membuka skill iOS / Swift di Coby",
 			"Pemrograman Swift modern & safe typing",
 			"Desain layout & navigasi SwiftUI"
 		],
 		skillId: "ios"
 	},
 	{
-		id: "cat-studio3d",
-		title: "Paket Studio Game 3D & Aset Blueprint",
-		category: "Game Development",
-		price: "Rp 250.000",
-		summary: "Blueprint level JSON siap pakai, koleksi preset arena, dan panduan integrasi model FBX, XPS, serta GLB.",
-		highlights: [
-			"Template arena Cyber, Rimba & kustom",
-			"Panduan impor FBX, XPS (.mesh.ascii/.xps) & GLB",
-			"Referensi logika collision & third-person camera"
-		],
-		skillId: "gamedev"
-	},
-	{
 		id: "cat-docs",
-		title: "Bundle Modul & Dokumentasi Lengkap",
-		category: "Dokumentasi Teknis",
-		price: "Rp 200.000",
-		summary: "Akses paket dokumen panduan penulisan teknis, arsitektur cloud, serta template proyek web.",
+		title: "Paket HTML, CSS & Web Modern",
+		category: "Web Development",
+		price: "Rp 100.000",
+		summary: "Buka skill HTML / CSS untuk menyusun layout responsif, Tailwind CSS, dan semantik web produksi.",
 		highlights: [
-			"Modul JavaScript & TypeScript produksi",
-			"Panduan arsitektur Cloud & deployment",
-			"Buku saku UX Writing & microcopy"
+			"Membuka skill HTML / CSS di Coby",
+			"Pattern layout responsif & aksesibilitas",
+			"Khusus membuka item HTML / CSS saja"
 		],
 		skillId: "web"
 	}
@@ -26797,17 +27042,19 @@ function FileVault({ files, cvFileId, theme, onAddFiles, onDeleteFile, onSetCvFi
 }
 // src/lib/api.ts
 var DEFAULT_CLOUD_API_BASE = "https://ais-pre-fyxaatitiht47lhttp2e62-454532104263.asia-northeast1.run.app";
+var DEV_CLOUD_API_BASE = "https://ais-dev-fyxaatitiht47lhttp2e62-454532104263.asia-northeast1.run.app";
 var API_BASE_STORAGE_KEY = "aridop_api_base_url_v1";
+var cachedWorkingApiBase = null;
 function isApkRuntime() {
 	if (typeof window === "undefined") return false;
 	if (window.Capacitor?.isNativePlatform?.()) return true;
 	const { protocol, hostname, port } = window.location;
 	if (protocol === "capacitor:" || protocol === "file:" || protocol === "ionic:") return true;
 	if (hostname === "appassets.androidplatform.net") return true;
-	const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
-	if (/Android/i.test(ua) && /\bwv\b/i.test(ua)) return true;
 	if (hostname === "localhost" && (!port || port === "80" || port === "443")) return true;
-	return false;
+	if (protocol === "https:" && hostname && hostname !== "localhost" && hostname !== "127.0.0.1") return false;
+	const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+	return /Android/i.test(ua) && /\bwv\b/i.test(ua);
 }
 function getStoredApiBaseUrl() {
 	try {
@@ -26817,6 +27064,7 @@ function getStoredApiBaseUrl() {
 	}
 }
 function setStoredApiBaseUrl(url) {
+	cachedWorkingApiBase = null;
 	try {
 		const cleaned = url.trim().replace(/\/+$/, "");
 		if (!cleaned) localStorage.removeItem(API_BASE_STORAGE_KEY);
@@ -26829,28 +27077,83 @@ function getApiBaseUrl() {
 	return isApkRuntime() ? DEFAULT_CLOUD_API_BASE : "";
 }
 function getHostedWebAppUrl() {
+	if (typeof window !== "undefined") {
+		const { protocol, hostname, origin } = window.location;
+		if (protocol === "https:" && hostname && hostname !== "localhost" && hostname !== "127.0.0.1" && hostname !== "appassets.androidplatform.net") return origin;
+	}
 	return getApiBaseUrl() || "https://ais-pre-fyxaatitiht47lhttp2e62-454532104263.asia-northeast1.run.app";
 }
-function resolveApiUrl(path) {
-	if (/^https?:\/\//i.test(path)) return path;
-	const normalizedPath = path.startsWith("/") ? path : `/${path}`;
-	const base = getApiBaseUrl();
-	return base ? `${base}${normalizedPath}` : normalizedPath;
+function getApiBaseCandidates() {
+	const candidates = [];
+	const add = (value) => {
+		if (value === null || value === void 0) return;
+		const normalized = value.trim().replace(/\/+$/, "");
+		if (!candidates.includes(normalized)) candidates.push(normalized);
+	};
+	if (cachedWorkingApiBase !== null) add(cachedWorkingApiBase);
+	const override = getStoredApiBaseUrl();
+	if (override) add(override);
+	const apk = isApkRuntime();
+	if (!apk && typeof window !== "undefined" && window.location.protocol.startsWith("http")) add("");
+	add(DEFAULT_CLOUD_API_BASE);
+	add(DEV_CLOUD_API_BASE);
+	if (apk && typeof window !== "undefined" && window.location.protocol.startsWith("http")) add("");
+	return candidates;
 }
 async function safeJsonFetch(path, init) {
-	const url = resolveApiUrl(path);
-	const res = await fetch(url, init);
-	const text = await res.text();
-	let data = {};
-	if (text) try {
-		data = JSON.parse(text);
-	} catch {
-		data = { error: res.ok ? "Respons server bukan format JSON yang valid." : `Server mengembalikan status ${res.status}.` };
+	if (/^https?:\/\//i.test(path)) {
+		const res = await fetch(path, init);
+		const text = await res.text();
+		let data = {};
+		if (text) try {
+			data = JSON.parse(text);
+		} catch {
+			data = { error: res.ok ? "Respons server bukan format JSON yang valid." : `Server mengembalikan status ${res.status}.` };
+		}
+		return {
+			ok: res.ok,
+			status: res.status,
+			data
+		};
+	}
+	const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+	const candidates = getApiBaseCandidates();
+	let lastStatus = 404;
+	let lastData = { error: "Server API tidak dapat dijangkau." };
+	let sawReachableJson = false;
+	for (const base of candidates) {
+		const url = base ? `${base}${normalizedPath}` : normalizedPath;
+		try {
+			const res = await fetch(url, init);
+			const text = await res.text();
+			const looksHtml = (res.headers.get("content-type") || "").includes("text/html") || /^\s*<!doctype|^\s*<html/i.test(text);
+			if (text && !looksHtml) try {
+				const parsed = JSON.parse(text);
+				if (res.status === 404 && parsed?.error === "Endpoint API tidak ditemukan.") {
+					lastStatus = 404;
+					lastData = parsed;
+					continue;
+				}
+				cachedWorkingApiBase = base;
+				sawReachableJson = true;
+				return {
+					ok: res.ok,
+					status: res.status,
+					data: parsed
+				};
+			} catch {}
+			lastStatus = res.status;
+			lastData = { error: res.status === 404 || res.status === 405 ? "Server API belum aktif di URL ini (404). Aktifkan mode offline Coby atau atur URL server di menu Pengaturan Server APK." : `Server mengembalikan status ${res.status}.` };
+		} catch {
+			lastStatus = 0;
+			lastData = { error: "Tidak dapat menghubungi server backend. Periksa koneksi atau gunakan mode lokal." };
+		}
 	}
 	return {
-		ok: res.ok,
-		status: res.status,
-		data
+		ok: false,
+		status: lastStatus,
+		unreachableBackend: !sawReachableJson,
+		data: lastData
 	};
 }
 // src/components/ProfileEditor.tsx
@@ -27097,68 +27400,35 @@ function ProfileEditor({ profile, theme, onSave, onClose, onExportBackup, onRese
 					})] }),
 					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 						className: "grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-zinc-800/80",
-						children: [
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
-								className: "block text-xs font-medium text-zinc-400 mb-1.5",
-								children: "Instagram"
-							}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
-								type: "url",
-								value: form.socials.instagram,
-								onChange: (e) => setForm({
-									...form,
-									socials: {
-										...form.socials,
-										instagram: e.target.value
-									}
-								}),
-								className: "w-full px-3 py-2 text-sm rounded-lg bg-[#0A0A0B] border border-zinc-800 text-zinc-100 focus:outline-none focus:border-zinc-500"
-							})] }),
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
-								className: "block text-xs font-medium text-zinc-400 mb-1.5",
-								children: "Facebook"
-							}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
-								type: "url",
-								value: form.socials.facebook,
-								onChange: (e) => setForm({
-									...form,
-									socials: {
-										...form.socials,
-										facebook: e.target.value
-									}
-								}),
-								className: "w-full px-3 py-2 text-sm rounded-lg bg-[#0A0A0B] border border-zinc-800 text-zinc-100 focus:outline-none focus:border-zinc-500"
-							})] }),
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
-								className: "block text-xs font-medium text-zinc-400 mb-1.5",
-								children: "Twitter"
-							}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
-								type: "url",
-								value: form.socials.twitter,
-								onChange: (e) => setForm({
-									...form,
-									socials: {
-										...form.socials,
-										twitter: e.target.value
-									}
-								}),
-								className: "w-full px-3 py-2 text-sm rounded-lg bg-[#0A0A0B] border border-zinc-800 text-zinc-100 focus:outline-none focus:border-zinc-500"
-							})] }),
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
-								className: "block text-xs font-medium text-zinc-400 mb-1.5",
-								children: "Telegram"
-							}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
-								type: "url",
-								value: form.socials.telegram,
-								onChange: (e) => setForm({
-									...form,
-									socials: {
-										...form.socials,
-										telegram: e.target.value
-									}
-								}),
-								className: "w-full px-3 py-2 text-sm rounded-lg bg-[#0A0A0B] border border-zinc-800 text-zinc-100 focus:outline-none focus:border-zinc-500"
-							})] })
-						]
+						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+							className: "block text-xs font-medium text-zinc-400 mb-1.5",
+							children: "Instagram"
+						}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+							type: "url",
+							value: form.socials.instagram,
+							onChange: (e) => setForm({
+								...form,
+								socials: {
+									...form.socials,
+									instagram: e.target.value
+								}
+							}),
+							className: "w-full px-3 py-2 text-sm rounded-lg bg-[#0A0A0B] border border-zinc-800 text-zinc-100 focus:outline-none focus:border-zinc-500"
+						})] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+							className: "block text-xs font-medium text-zinc-400 mb-1.5",
+							children: "Telegram"
+						}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+							type: "url",
+							value: form.socials.telegram,
+							onChange: (e) => setForm({
+								...form,
+								socials: {
+									...form.socials,
+									telegram: e.target.value
+								}
+							}),
+							className: "w-full px-3 py-2 text-sm rounded-lg bg-[#0A0A0B] border border-zinc-800 text-zinc-100 focus:outline-none focus:border-zinc-500"
+						})] })]
 					}),
 					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 						className: "flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-zinc-800/80",
@@ -27195,120 +27465,168 @@ function ProfileEditor({ profile, theme, onSave, onClose, onExportBackup, onRese
 	});
 }
 // src/data/cobySkills.ts
+var FULL_ACCESS_MONTHLY_PRICE = "Rp 500.000 / bulan";
 var COBY_SKILLS = [
+	{
+		id: "python",
+		label: "Python",
+		alias: "py",
+		description: "Skill 1 (Uji Coba Gratis): skrip Python, otomasi & analisis data. Mode gratis 200 token (90 kredit/pertanyaan); beli untuk akses tanpa batas.",
+		samplePrompt: "Buatkan fungsi Python untuk membaca file CSV dan menghitung rata-rata kolom nilai.",
+		freeTrialOnly: true,
+		price: "Rp 75.000"
+	},
 	{
 		id: "general",
 		label: "Umum",
 		alias: "coby",
 		description: "Bantuan umum, penulisan, dan pengelolaan workspace Web Aridop.",
-		samplePrompt: "Berikan 3 ide proyek portofolio untuk pengembang web."
+		samplePrompt: "Berikan 3 ide proyek portofolio untuk pengembang web.",
+		price: "Rp 50.000"
 	},
 	{
-		id: "python",
-		label: "Python",
-		alias: "py",
-		description: "Skrip Python, otomasi, analisis data, FastAPI, Django, dan struktur data.",
-		samplePrompt: "Buatkan fungsi Python untuk membaca file CSV dan menghitung rata-rata kolom nilai."
+		id: "secdef",
+		label: "Hecking & Keamanan",
+		alias: "heck",
+		description: "Audit keamanan defensif, OWASP Top 10, hardening APK/Web, CTF & lab etis.",
+		samplePrompt: "Jelaskan checklist OWASP untuk mengamankan API Express dan APK Android dari kebocoran token.",
+		price: "Rp 100.000"
 	},
 	{
 		id: "java",
 		label: "Java",
 		alias: "java",
 		description: "OOP Java, Spring Boot, Collections, multithreading, dan arsitektur bersih.",
-		samplePrompt: "Buatkan contoh class Java dengan Stream API untuk memfilter dan mengurutkan daftar objek."
+		samplePrompt: "Buatkan contoh class Java dengan Stream API untuk memfilter dan mengurutkan daftar objek.",
+		price: "Rp 75.000"
 	},
 	{
 		id: "javascript",
 		label: "JS / TS",
 		alias: "js",
 		description: "JavaScript modern, TypeScript, React, Node.js, dan Express.",
-		samplePrompt: "Buatkan contoh async/await TypeScript dengan penanganan error yang rapi."
+		samplePrompt: "Buatkan contoh async/await TypeScript dengan penanganan error yang rapi.",
+		price: "Rp 75.000"
 	},
 	{
 		id: "sql",
 		label: "SQL",
 		alias: "sql",
 		description: "Perancangan skema tabel, JOIN, agregasi, indeks, dan optimasi query.",
-		samplePrompt: "Buatkan query SQL untuk menampilkan 5 produk terlaris beserta total pendapatannya."
+		samplePrompt: "Buatkan query SQL untuk menampilkan 5 produk terlaris beserta total pendapatannya.",
+		price: "Rp 75.000"
 	},
 	{
 		id: "go",
 		label: "Go",
 		alias: "go",
 		description: "REST API Go, goroutine, channel, struct, dan pengujian unit.",
-		samplePrompt: "Buatkan handler HTTP Go sederhana yang mengembalikan respons JSON terstruktur."
+		samplePrompt: "Buatkan handler HTTP Go sederhana yang mengembalikan respons JSON terstruktur.",
+		price: "Rp 75.000"
 	},
 	{
 		id: "php",
 		label: "PHP",
 		alias: "php",
 		description: "PHP modern, Laravel, validasi input, dan PDO prepared statements.",
-		samplePrompt: "Buatkan contoh query PDO PHP yang aman menggunakan prepared statement."
+		samplePrompt: "Buatkan contoh query PDO PHP yang aman menggunakan prepared statement.",
+		price: "Rp 75.000"
 	},
 	{
 		id: "cpp",
 		label: "C / C++",
 		alias: "cpp",
 		description: "Algoritma, struktur data, manajemen memori, dan STL C++.",
-		samplePrompt: "Buatkan implementasi binary search rapi menggunakan vector di C++."
+		samplePrompt: "Buatkan implementasi binary search rapi menggunakan vector di C++.",
+		price: "Rp 75.000"
 	},
 	{
 		id: "web",
 		label: "HTML / CSS",
 		alias: "web",
 		description: "Layout responsif, Tailwind CSS, aksesibilitas, dan semantik HTML.",
-		samplePrompt: "Buatkan layout grid responsif 3 kolom dengan HTML dan Tailwind CSS."
+		samplePrompt: "Buatkan layout grid responsif 3 kolom dengan HTML dan Tailwind CSS.",
+		price: "Rp 100.000"
 	},
 	{
 		id: "mobile",
 		label: "Mobile",
 		alias: "mobile",
 		description: "Dasar pengembangan aplikasi mobile: arsitektur, navigasi, UI responsif, API, dan rilis.",
-		samplePrompt: "Jelaskan roadmap belajar pengembangan aplikasi mobile dari nol hingga rilis pertama."
+		samplePrompt: "Jelaskan roadmap belajar pengembangan aplikasi mobile dari nol hingga rilis pertama.",
+		price: "Rp 100.000"
 	},
 	{
 		id: "kotlin",
 		label: "Kotlin",
 		alias: "kt",
 		description: "Kotlin modern, null safety, data class, coroutines, dan fondasi pemrograman Android.",
-		samplePrompt: "Buatkan contoh Kotlin menggunakan data class, filter, dan null safety yang rapi."
+		samplePrompt: "Buatkan contoh Kotlin menggunakan data class, filter, dan null safety yang rapi.",
+		price: "Rp 100.000"
 	},
 	{
 		id: "android",
 		label: "Android",
 		alias: "android",
 		description: "Pengembangan aplikasi Android dengan Jetpack Compose, ViewModel, dan REST API.",
-		samplePrompt: "Buatkan contoh layar daftar item sederhana dengan Jetpack Compose di Android."
+		samplePrompt: "Buatkan contoh layar daftar item sederhana dengan Jetpack Compose di Android.",
+		price: "Rp 150.000"
 	},
 	{
 		id: "ios",
 		label: "iOS / Swift",
 		alias: "swift",
 		description: "Dasar Swift modern, SwiftUI, pengelolaan state, dan struktur aplikasi iOS.",
-		samplePrompt: "Buatkan contoh tampilan daftar catatan sederhana menggunakan SwiftUI."
+		samplePrompt: "Buatkan contoh tampilan daftar catatan sederhana menggunakan SwiftUI.",
+		price: "Rp 150.000"
 	},
 	{
 		id: "gamedev",
 		label: "Game & 3D",
 		alias: "game",
 		description: "Desain game 2D/3D, mekanika karakter & musuh, fisika, shader, Three.js, Godot, dan Unity.",
-		samplePrompt: "Rancang logika patroli musuh dan sistem skor untuk game arena 3D di Three.js."
+		samplePrompt: "Rancang logika patroli musuh dan sistem skor untuk game arena 3D di Three.js.",
+		price: "Rp 250.000"
 	},
 	{
 		id: "debug",
 		label: "Debug",
 		alias: "debug",
 		description: "Analisis pesan error, pelacakan bug, dan solusi perbaikan langkah demi langkah.",
-		samplePrompt: "Bantu analisis penyebab TypeError: Cannot read properties of undefined."
+		samplePrompt: "Bantu analisis penyebab TypeError: Cannot read properties of undefined.",
+		price: "Rp 50.000"
 	},
 	{
 		id: "review",
 		label: "Review",
 		alias: "review",
 		description: "Tinjauan kualitas kode, keterbacaan, performa, dan keamanan defensif.",
-		samplePrompt: "Tinjau potongan fungsi autentikasi agar lebih aman dan mudah dirawat."
+		samplePrompt: "Tinjau potongan fungsi autentikasi agar lebih aman dan mudah dirawat.",
+		price: "Rp 50.000"
 	}
 ];
+var FREE_USER_SKILLS = /* @__PURE__ */ new Set(["python"]);
+function isSkillUnlockedForUser(skillId, isAdmin, purchasedItems, hasFullAccess = false) {
+	if (isAdmin || hasFullAccess) return true;
+	if (FREE_USER_SKILLS.has(skillId)) return true;
+	return purchasedItems.includes(skillId);
+}
+function hasUnlimitedSkillAccess(skillId, isAdmin, purchasedItems, hasFullAccess = false) {
+	if (isAdmin || hasFullAccess) return true;
+	return purchasedItems.includes(skillId);
+}
+function canAccessAppFeature(feature, isAdmin, purchasedItems, hasFullAccess = false) {
+	if (isAdmin || hasFullAccess) return true;
+	if (feature === "studio") return purchasedItems.includes("gamedev");
+	if (feature === "files") return purchasedItems.includes("files");
+	if (feature === "gmail") return purchasedItems.includes("gmail");
+	return false;
+}
+function getPurchasableItemLabel(itemId) {
+	if (itemId === "files") return "Upload & Berkas (File Vault)";
+	if (itemId === "gmail") return "Integrasi Gmail Workspace";
+	return COBY_SKILL_MAP[itemId]?.label ?? itemId;
+}
 var COBY_SKILL_MAP = COBY_SKILLS.reduce((acc, item) => {
 	acc[item.id] = item;
 	return acc;
@@ -27316,6 +27634,16 @@ var COBY_SKILL_MAP = COBY_SKILLS.reduce((acc, item) => {
 var COBY_ALIAS_MAP = {
 	umum: "general",
 	general: "general",
+	secdef: "secdef",
+	heck: "secdef",
+	hecking: "secdef",
+	hack: "secdef",
+	hacking: "secdef",
+	security: "secdef",
+	cyber: "secdef",
+	pentest: "secdef",
+	owasp: "secdef",
+	ctf: "secdef",
 	py: "python",
 	python: "python",
 	java: "java",
@@ -27356,8 +27684,8 @@ var COBY_ALIAS_MAP = {
 	unity: "gamedev",
 	godot: "gamedev",
 	unreal: "gamedev",
-	copilot: "general",
-	ai: "general",
+	copilot: "python",
+	ai: "python",
 	debug: "debug",
 	fix: "debug",
 	review: "review"
@@ -55029,7 +55357,6 @@ var firebase_applet_config_default = {
 	appId: "1:701240132149:web:fd6ad5357f8795c76fe77c",
 	apiKey: "AIzaSyCuJavmT2Jd8oA2iD246TUYsY5_jyDGWyk",
 	authDomain: "industrious-shard-b6t0w.firebaseapp.com",
-	firestoreDatabaseId: "ai-studio-personalportfoli-c454aee8-4883-455e-b59d-1436d2c56b16",
 	storageBucket: "industrious-shard-b6t0w.firebasestorage.app",
 	messagingSenderId: "701240132149",
 	measurementId: "",
@@ -55039,11 +55366,32 @@ var firebase_applet_config_default = {
 // src/lib/firebase.ts
 var OWNER_EMAIL = "ari905771@gmail.com";
 var app = initializeApp(firebase_applet_config_default);
-var db = getFirestore(app, firebase_applet_config_default.firestoreDatabaseId);
+var db = getFirestore(app, firebase_applet_config_default.firestoreDatabaseId || "ai-studio-personalportfoli-c454aee8-4883-455e-b59d-1436d2c56b16");
 var auth = getAuth(app);
 setPersistence(auth, browserLocalPersistence).catch(() => {});
+var SCOPES = [
+	"https://mail.google.com/",
+	"https://www.googleapis.com/auth/gmail.addons.current.action.compose",
+	"https://www.googleapis.com/auth/gmail.addons.current.message.action",
+	"https://www.googleapis.com/auth/gmail.addons.current.message.metadata",
+	"https://www.googleapis.com/auth/gmail.addons.current.message.readonly",
+	"https://www.googleapis.com/auth/gmail.compose",
+	"https://www.googleapis.com/auth/gmail.insert",
+	"https://www.googleapis.com/auth/gmail.labels",
+	"https://www.googleapis.com/auth/gmail.metadata",
+	"https://www.googleapis.com/auth/gmail.modify",
+	"https://www.googleapis.com/auth/gmail.readonly",
+	"https://www.googleapis.com/auth/gmail.send",
+	"https://www.googleapis.com/auth/gmail.settings.basic",
+	"https://www.googleapis.com/auth/gmail.settings.sharing"
+];
 var googleProvider = new GoogleAuthProvider();
+SCOPES.forEach((scope) => googleProvider.addScope(scope));
 googleProvider.setCustomParameters({ prompt: "select_account" });
+var cachedGmailAccessToken = null;
+function getCachedGmailAccessToken() {
+	return cachedGmailAccessToken;
+}
 var initializedOwnerUids = /* @__PURE__ */ new Set();
 function handleFirestoreError(error, operationType, path) {
 	const errInfo = {
@@ -55092,6 +55440,7 @@ function encodeApkAuthBridgeCode(idToken, accessToken) {
 }
 function extractGoogleBridgeCode(cred) {
 	const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
+	if (oauthCred?.accessToken) cachedGmailAccessToken = oauthCred.accessToken;
 	return encodeApkAuthBridgeCode(oauthCred?.idToken, oauthCred?.accessToken);
 }
 async function signInWithApkBridgeCode(rawInput) {
@@ -55118,10 +55467,19 @@ async function signInWithApkBridgeCode(rawInput) {
 	else if (token.split(".").length === 3) idToken = token;
 	else accessToken = token;
 	if (!idToken && !accessToken) throw new Error("Token Google tidak ditemukan di dalam kode login.");
+	if (accessToken) cachedGmailAccessToken = accessToken;
 	return signInWithCredential(auth, GoogleAuthProvider.credential(idToken, accessToken));
 }
+function getApkAuthBridgeUrl() {
+	return `${getHostedWebAppUrl()}/?apk_auth=1`;
+}
 function openApkAuthBridgeInBrowser() {
-	const bridgeUrl = `${getHostedWebAppUrl()}/?apk_auth=1`;
+	const bridgeUrl = getApkAuthBridgeUrl();
+	const bridge = window.AndroidBridge;
+	if (bridge?.openExternalBrowser) try {
+		bridge.openExternalBrowser(bridgeUrl);
+		return;
+	} catch {}
 	const a = document.createElement("a");
 	a.href = bridgeUrl;
 	a.target = "_blank";
@@ -55130,13 +55488,40 @@ function openApkAuthBridgeInBrowser() {
 	a.click();
 	document.body.removeChild(a);
 }
+async function consumeGoogleRedirectResult() {
+	if (isApkRuntime()) return null;
+	try {
+		const result = await getRedirectResult(auth);
+		if (result) {
+			const oauthCred = GoogleAuthProvider.credentialFromResult(result);
+			if (oauthCred?.accessToken) cachedGmailAccessToken = oauthCred.accessToken;
+		}
+		return result;
+	} catch {
+		return null;
+	}
+}
 async function signInWithGoogle() {
 	if (isApkRuntime()) {
-		const err = /* @__PURE__ */ new Error("Login Google di APK menggunakan Browser Web Aridop agar bebas error redirect.");
+		const err = /* @__PURE__ */ new Error("Login Google di APK menggunakan Browser Chrome Web Aridop agar aman dari error redirect.");
 		err.code = "auth/apk-bridge-required";
 		throw err;
 	}
-	return signInWithPopup(auth, googleProvider);
+	try {
+		const result = await signInWithPopup(auth, googleProvider);
+		const oauthCred = GoogleAuthProvider.credentialFromResult(result);
+		if (oauthCred?.accessToken) cachedGmailAccessToken = oauthCred.accessToken;
+		return result;
+	} catch (err) {
+		const code = err && typeof err === "object" && "code" in err ? String(err.code) : "";
+		if (typeof window !== "undefined" && window.self === window.top && (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment" || code === "auth/cancelled-popup-request")) {
+			await signInWithRedirect(auth, googleProvider);
+			const pendingErr = /* @__PURE__ */ new Error("Mengalihkan ke login Google...");
+			pendingErr.code = "auth/redirect-pending";
+			throw pendingErr;
+		}
+		throw err;
+	}
 }
 async function signInWithEmailPassword(email, password) {
 	return signInWithEmailAndPassword(auth, email.trim(), password);
@@ -55148,7 +55533,8 @@ function getAuthErrorMessage(error) {
 	const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
 	const rawMessage = error instanceof Error ? error.message : String(error ?? "");
 	switch (code) {
-		case "auth/apk-bridge-required": return "Di dalam APK Android, gunakan \"Masuk Google via Browser (APK)\" atau Email & Sandi agar tidak terkena error \"The requested action is invalid.\"";
+		case "auth/redirect-pending": return "Mengalihkan ke halaman login Google...";
+		case "auth/apk-bridge-required": return "Di dalam APK Android, gunakan \"Masuk Google via Browser (APK)\" agar login Google berjalan mulus untuk semua akun.";
 		case "auth/unauthorized-domain":
 		case "auth/operation-not-supported-in-this-environment": return "Domain WebView APK tidak diizinkan untuk popup Google. Gunakan tombol \"Masuk Google via Browser (APK)\" atau login Email & Sandi.";
 		case "auth/operation-not-allowed": return "Login Email & Sandi belum diaktifkan di Firebase Console (Authentication → Sign-in method → Email/Password).";
@@ -55168,6 +55554,7 @@ function getAuthErrorMessage(error) {
 	}
 }
 async function signOutOwner() {
+	cachedGmailAccessToken = null;
 	initializedOwnerUids.clear();
 	return signOut(auth);
 }
@@ -55297,10 +55684,124 @@ async function deleteCobySnippet(user, snippetId) {
 		handleFirestoreError(error, "delete", path);
 	}
 }
+var DEFAULT_ENTITLEMENT_STATE = {
+	credits: 200,
+	fullAccessExpiresAtMs: 0,
+	fullAccessActive: false,
+	fullAccessOrderRef: "NONE"
+};
+async function ensureUserAccount(user) {
+	if (!user.emailVerified || !user.email) return DEFAULT_ENTITLEMENT_STATE;
+	const path = `users/${user.uid}`;
+	const ref = Ye(db, "users", user.uid);
+	try {
+		const snap = await getDoc(ref);
+		if (!snap.exists()) {
+			await setDoc(ref, {
+				uid: user.uid,
+				email: user.email.slice(0, 200),
+				displayName: (user.displayName || user.email.split("@")[0] || "Pengguna").slice(0, 120),
+				role: "member",
+				credits: 200,
+				fullAccessExpiresAtMs: 0,
+				fullAccessOrderRef: "NONE",
+				createdAt: serverTimestamp(),
+				updatedAt: serverTimestamp()
+			});
+			return DEFAULT_ENTITLEMENT_STATE;
+		}
+		const data = snap.data();
+		if (!(typeof data.credits === "number" && typeof data.fullAccessExpiresAtMs === "number" && typeof data.fullAccessOrderRef === "string")) {
+			await updateDoc(ref, {
+				credits: 200,
+				fullAccessExpiresAtMs: 0,
+				fullAccessOrderRef: "NONE",
+				updatedAt: serverTimestamp()
+			});
+			return DEFAULT_ENTITLEMENT_STATE;
+		}
+		const credits = Math.max(0, Math.min(200, Math.floor(data.credits)));
+		const fullAccessExpiresAtMs = Math.max(0, Math.floor(data.fullAccessExpiresAtMs));
+		const fullAccessOrderRef = String(data.fullAccessOrderRef || "NONE");
+		return {
+			credits,
+			fullAccessExpiresAtMs,
+			fullAccessActive: fullAccessExpiresAtMs > Date.now(),
+			fullAccessOrderRef
+		};
+	} catch (error) {
+		handleFirestoreError(error, "write", path);
+	}
+}
+async function deductFreeTrialCredits(user, amount = 90) {
+	if (!user.emailVerified) throw new Error("Verifikasi email akun terlebih dahulu.");
+	const entitlement = await ensureUserAccount(user);
+	if (entitlement.credits < amount) throw new Error(`Token gratis Anda tidak mencukupi (sisa ${entitlement.credits} token, butuh ${amount} token per pertanyaan Python).`);
+	const nextCredits = Math.max(0, entitlement.credits - amount);
+	const path = `users/${user.uid}`;
+	try {
+		await updateDoc(Ye(db, "users", user.uid), {
+			credits: nextCredits,
+			updatedAt: serverTimestamp()
+		});
+		return nextCredits;
+	} catch (error) {
+		handleFirestoreError(error, "update", path);
+	}
+}
+async function activateFullAccessSubscription(user) {
+	if (!user.emailVerified) throw new Error("Verifikasi email akun terlebih dahulu sebelum mengaktifkan Full Akses.");
+	const current = await ensureUserAccount(user);
+	const now = Date.now();
+	const expiresAtMs = Math.max(now, current.fullAccessExpiresAtMs) + 2592e6;
+	const orderRef = `SUB500K-${now.toString(36).toUpperCase()}`;
+	const path = `users/${user.uid}`;
+	try {
+		await updateDoc(Ye(db, "users", user.uid), {
+			fullAccessExpiresAtMs: expiresAtMs,
+			fullAccessOrderRef: orderRef,
+			updatedAt: serverTimestamp()
+		});
+		return {
+			credits: current.credits,
+			fullAccessExpiresAtMs: expiresAtMs,
+			fullAccessActive: true,
+			fullAccessOrderRef: orderRef
+		};
+	} catch (error) {
+		handleFirestoreError(error, "update", path);
+	}
+}
+async function listUnlockedSkills(user) {
+	if (!user.emailVerified) return [];
+	const path = `users/${user.uid}/unlockedSkills`;
+	try {
+		return (await getDocs(query(collection(db, "users", user.uid, "unlockedSkills"), where("userId", "==", user.uid), limit(30)))).docs.map((d) => String(d.data().skill));
+	} catch (error) {
+		handleFirestoreError(error, "list", path);
+	}
+}
+async function unlockSkillForUser(user, skill, priceLabel = "Berbayar") {
+	if (!user.emailVerified) throw new Error("Verifikasi email akun terlebih dahulu sebelum membeli atau mengaktifkan item.");
+	await ensureUserAccount(user);
+	const path = `users/${user.uid}/unlockedSkills/${skill}`;
+	const orderRef = `ORD-${Date.now().toString(36).toUpperCase()}`;
+	try {
+		await setDoc(Ye(db, "users", user.uid, "unlockedSkills", skill), {
+			userId: user.uid,
+			skill,
+			orderRef,
+			priceLabel: priceLabel.slice(0, 40) || "Berbayar",
+			unlockedAt: serverTimestamp()
+		});
+	} catch (error) {
+		handleFirestoreError(error, "create", path);
+	}
+}
 // src/components/OwnerLoginForm.tsx
 function OwnerLoginForm({ user, isOwner, signingIn, authReady, buttonClassName = "bg-zinc-100 hover:bg-white text-zinc-950", onGoogleSignIn, onSignOut, onEmailSuccess, onViewCatalog, onNotify }) {
 	const apkMode = import_react.useMemo(() => isApkRuntime(), []);
-	const [email, setEmail] = import_react.useState(OWNER_EMAIL);
+	const [email, setEmail] = import_react.useState("");
 	const [password, setPassword] = import_react.useState("");
 	const [bridgeCode, setBridgeCode] = import_react.useState("");
 	const [showBridgeInput, setShowBridgeInput] = import_react.useState(false);
@@ -55309,7 +55810,7 @@ function OwnerLoginForm({ user, isOwner, signingIn, authReady, buttonClassName =
 	const [submitting, setSubmitting] = import_react.useState(false);
 	const [sendingVerify, setSendingVerify] = import_react.useState(false);
 	const [formError, setFormError] = import_react.useState(null);
-	const isUnverifiedOwnerEmail = Boolean(user) && !isOwner && (user?.email ?? "").toLowerCase() === "ari905771@gmail.com".toLowerCase() && user?.emailVerified === false;
+	const isUnverifiedEmail = Boolean(user) && user?.emailVerified === false;
 	const handleSubmit = async (e) => {
 		e.preventDefault();
 		setFormError(null);
@@ -55341,12 +55842,7 @@ function OwnerLoginForm({ user, isOwner, signingIn, authReady, buttonClassName =
 		try {
 			const cred = await signInWithApkBridgeCode(bridgeCode);
 			setBridgeCode("");
-			if (isVerifiedOwner(cred.user)) onEmailSuccess?.(cred.user);
-			else {
-				const msg = `Akun ${cred.user.email ?? "ini"} bukan pemilik Web Aridop.`;
-				setFormError(msg);
-				onNotify(msg, "error");
-			}
+			onEmailSuccess?.(cred.user);
 		} catch (err) {
 			const message = getAuthErrorMessage(err);
 			setFormError(message);
@@ -55360,10 +55856,17 @@ function OwnerLoginForm({ user, isOwner, signingIn, authReady, buttonClassName =
 		if (apkMode) {
 			setShowBridgeInput(true);
 			openApkAuthBridgeInBrowser();
-			onNotify("Halaman login aman dibuka di browser. Setelah masuk, kembali ke APK atau salin kode loginnya.");
+			onNotify("Login Google dibuka di Chrome. Masuk dengan akun Google apa saja, lalu kembali ke APK atau tempel kodenya.");
 			return;
 		}
 		await onGoogleSignIn();
+	};
+	const handleCopyBridgeUrl = () => {
+		const url = getApkAuthBridgeUrl();
+		navigator.clipboard?.writeText(url).then(() => {
+			setShowBridgeInput(true);
+			onNotify("Link login Google disalin! Buka link tersebut di Chrome lalu login.");
+		}).catch(() => onNotify(`Buka di Chrome: ${url}`, "error"));
 	};
 	const handleSaveServerUrl = () => {
 		setStoredApiBaseUrl(apiServerUrl);
@@ -55386,27 +55889,27 @@ function OwnerLoginForm({ user, isOwner, signingIn, authReady, buttonClassName =
 		label: "Memeriksa status akun...",
 		detail: "Menyinkronkan sesi autentikasi",
 		tone: "border-zinc-800 bg-[#0A0A0B] text-zinc-400",
-		isAdmin: false
+		kind: "pending"
 	} : isOwner ? {
-		label: "Status Akun: ADMIN (Pemilik)",
-		detail: `${user?.email ?? "ari905771@gmail.com"} · Akses penuh tanpa biaya`,
+		label: "Status Akun: ADMIN (Gratis Semua Fitur & Skill)",
+		detail: `${user?.email ?? "ari905771@gmail.com"} · Seluruh skill & hecking terbuka gratis tanpa beli.`,
 		tone: "border-emerald-500/40 bg-emerald-500/10 text-emerald-300",
-		isAdmin: true
-	} : isUnverifiedOwnerEmail ? {
-		label: "Status Akun: Menunggu Verifikasi",
-		detail: `${user?.email} · Verifikasi email diperlukan untuk akses admin`,
+		kind: "admin"
+	} : isUnverifiedEmail ? {
+		label: "Status Akun: Menunggu Verifikasi Email",
+		detail: `${user?.email} · Klik verifikasi email untuk mengaktifkan akun.`,
 		tone: "border-amber-500/40 bg-amber-500/10 text-amber-200",
-		isAdmin: false
+		kind: "warn"
 	} : user ? {
-		label: "Status Akun: BUKAN ADMIN",
-		detail: `${user.email} · Fitur pemilik dikunci; bahan & aset berbayar`,
-		tone: "border-rose-500/40 bg-rose-500/10 text-rose-300",
-		isAdmin: false
+		label: "Status Akun: PENGGUNA TERDAFTAR",
+		detail: `${user.email} · Mode gratis 200 token (90 kredit/tanya) khusus tes Skill 1 Python. Fitur lain & akses penuh tersedia di Katalog.`,
+		tone: "border-blue-500/40 bg-blue-500/10 text-blue-200",
+		kind: "member"
 	} : {
-		label: "Status Akun: Pengunjung (Bukan Admin)",
-		detail: apkMode ? "Mode APK Android aktif · Gunakan Login Browser APK atau Email & Sandi." : "Masuk sebagai admin untuk akses penuh, atau beli bahan di katalog.",
+		label: "Masuk untuk Semua Pengguna & Admin",
+		detail: apkMode ? "Mode APK Android aktif · Mode gratis memberi 200 token tes Python (Admin gratis semua fitur)." : "Masuk dengan akun Google: Mode gratis 200 token hanya untuk tes Skill 1 Python (Admin gratis penuh).",
 		tone: "border-zinc-800 bg-[#0A0A0B] text-zinc-300",
-		isAdmin: false
+		kind: "guest"
 	};
 	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 		className: "space-y-4",
@@ -55414,12 +55917,12 @@ function OwnerLoginForm({ user, isOwner, signingIn, authReady, buttonClassName =
 			className: `rounded-xl border p-3.5 text-left space-y-1 ${roleSensor.tone}`,
 			children: [/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
 				className: "inline-flex items-center gap-1.5 text-[11px] font-semibold",
-				children: [roleSensor.isAdmin ? /* @__PURE__ */ import_jsx_runtime.jsx(ShieldCheck, { className: "w-3.5 h-3.5 shrink-0" }) : /* @__PURE__ */ import_jsx_runtime.jsx(ShieldAlert, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: roleSensor.label })]
+				children: [roleSensor.kind === "admin" ? /* @__PURE__ */ import_jsx_runtime.jsx(ShieldCheck, { className: "w-3.5 h-3.5 shrink-0" }) : roleSensor.kind === "member" ? /* @__PURE__ */ import_jsx_runtime.jsx(UserCheck, { className: "w-3.5 h-3.5 shrink-0" }) : /* @__PURE__ */ import_jsx_runtime.jsx(ShieldAlert, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: roleSensor.label })]
 			}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
 				className: "text-[11px] opacity-85 break-all leading-relaxed",
 				children: roleSensor.detail
 			})]
-		}), isUnverifiedOwnerEmail && user ? /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+		}), isUnverifiedEmail && user ? /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 			className: "flex flex-col gap-2.5",
 			children: [
 				/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
@@ -55448,51 +55951,67 @@ function OwnerLoginForm({ user, isOwner, signingIn, authReady, buttonClassName =
 				type: "button",
 				onClick: onViewCatalog,
 				className: `w-full py-2.5 px-4 rounded-lg text-xs font-semibold transition-colors ${buttonClassName}`,
-				children: "Lihat Katalog & Harga Bahan"
+				children: "Beli / Kelola Skill di Katalog"
 			}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 				type: "button",
 				onClick: () => void onSignOut(),
 				className: "w-full py-2.5 px-4 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-zinc-100 transition-colors",
-				children: "Keluar & Ganti ke Akun Admin"
+				children: "Keluar / Ganti Akun Google"
 			})]
 		}) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [
-			/* @__PURE__ */ import_jsx_runtime.jsxs("form", {
-				onSubmit: (e) => void handleSubmit(e),
-				className: "space-y-3.5 text-left",
+			/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+				type: "button",
+				disabled: submitting || signingIn || !authReady,
+				onClick: () => void handleGoogleAction(),
+				className: `w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-medium transition-colors disabled:opacity-60 ${buttonClassName}`,
+				children: [apkMode && /* @__PURE__ */ import_jsx_runtime.jsx(ExternalLink, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: signingIn ? "Membuka login Google..." : apkMode ? "Masuk dengan Google (via Chrome)" : "Masuk dengan Google" })]
+			}),
+			(apkMode || showBridgeInput) && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "rounded-xl border border-zinc-800 bg-[#0A0A0B] p-3.5 space-y-2.5 text-left",
 				children: [
-					/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
-						className: "block text-[11px] font-medium text-zinc-400 mb-1.5",
-						children: "Email Akun"
-					}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
-						type: "email",
-						required: true,
-						autoComplete: "username",
-						value: email,
-						onChange: (e) => setEmail(e.target.value),
-						placeholder: "email@domain.com",
-						className: "w-full px-3.5 py-2.5 text-sm rounded-lg bg-[#0A0A0B] border border-zinc-800 text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-zinc-500"
-					})] }),
-					/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
-						className: "block text-[11px] font-medium text-zinc-400 mb-1.5",
-						children: "Kata Sandi"
-					}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
-						type: "password",
-						required: true,
-						autoComplete: "current-password",
-						value: password,
-						onChange: (e) => setPassword(e.target.value),
-						placeholder: "Masukkan kata sandi akun",
-						className: "w-full px-3.5 py-2.5 text-sm rounded-lg bg-[#0A0A0B] border border-zinc-800 text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-zinc-500"
-					})] }),
-					formError && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
-						className: "text-xs text-rose-400 leading-relaxed",
-						children: formError
+					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "flex items-center justify-between gap-2",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+							className: "inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-300",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsx(KeyRound, { className: "w-3.5 h-3.5 text-blue-400" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Login APK untuk Semua Pengguna" })]
+						}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+							type: "button",
+							onClick: handleCopyBridgeUrl,
+							className: "inline-flex items-center gap-1 text-[11px] text-blue-400 hover:text-blue-300",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsx(Copy, { className: "w-3 h-3" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Salin Link" })]
+						})]
 					}),
-					/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-						type: "submit",
-						disabled: submitting || signingIn || !authReady,
-						className: `w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-medium transition-colors disabled:opacity-60 ${buttonClassName}`,
-						children: [/* @__PURE__ */ import_jsx_runtime.jsx(Lock, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: !authReady ? "Memeriksa sesi..." : submitting ? "Memeriksa akun..." : "Masuk dengan Email & Sandi" })]
+					/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+						className: "text-[11px] text-zinc-500 leading-relaxed",
+						children: [
+							"Login Google di Chrome menggunakan Gmail apa saja (Admin atau Pengguna), lalu ketuk ",
+							/* @__PURE__ */ import_jsx_runtime.jsx("strong", {
+								className: "text-zinc-300",
+								children: "Buka Kembali di APK"
+							}),
+							" atau tempel kode di bawah."
+						]
+					}),
+					showBridgeInput ? /* @__PURE__ */ import_jsx_runtime.jsxs("form", {
+						onSubmit: (e) => void handleApkBridgeSignIn(e),
+						className: "space-y-2",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsx("textarea", {
+							rows: 2,
+							value: bridgeCode,
+							onChange: (e) => setBridgeCode(e.target.value),
+							placeholder: "Tempel ARIDOP1:... atau link dari Chrome",
+							className: "w-full px-3 py-2 text-xs font-mono rounded-lg bg-[#141416] border border-zinc-800 text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-zinc-500"
+						}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+							type: "submit",
+							disabled: submitting,
+							className: "w-full py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white transition-colors disabled:opacity-60",
+							children: submitting ? "Memverifikasi akun..." : "Masuk ke APK dengan Kode"
+						})]
+					}) : /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+						type: "button",
+						onClick: () => setShowBridgeInput(true),
+						className: "text-[11px] text-zinc-300 hover:text-white underline underline-offset-2",
+						children: "Sudah punya kode ARIDOP1? Tempel di sini"
 					})
 				]
 			}),
@@ -55502,59 +56021,42 @@ function OwnerLoginForm({ user, isOwner, signingIn, authReady, buttonClassName =
 					/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "h-px flex-1 bg-zinc-800" }),
 					/* @__PURE__ */ import_jsx_runtime.jsx("span", {
 						className: "text-[11px] text-zinc-500",
-						children: "atau"
+						children: "atau Email & Sandi"
 					}),
 					/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "h-px flex-1 bg-zinc-800" })
 				]
 			}),
-			/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-				type: "button",
-				disabled: submitting || signingIn || !authReady,
-				onClick: () => void handleGoogleAction(),
-				className: "w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-100 transition-colors disabled:opacity-60",
-				children: [apkMode && /* @__PURE__ */ import_jsx_runtime.jsx(ExternalLink, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: signingIn ? "Membuka login Google..." : apkMode ? "Masuk Google via Browser (APK)" : "Masuk dengan Google" })]
-			}),
-			(apkMode || showBridgeInput) && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-				className: "rounded-xl border border-zinc-800 bg-[#0A0A0B] p-3.5 space-y-2.5 text-left",
+			/* @__PURE__ */ import_jsx_runtime.jsxs("form", {
+				onSubmit: (e) => void handleSubmit(e),
+				className: "space-y-3 text-left",
 				children: [
-					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: "flex items-center justify-between gap-2",
-						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
-							className: "inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-300",
-							children: [/* @__PURE__ */ import_jsx_runtime.jsx(KeyRound, { className: "w-3.5 h-3.5 text-blue-400" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Tempel Kode Login APK" })]
-						}), !showBridgeInput && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-							type: "button",
-							onClick: () => setShowBridgeInput(true),
-							className: "text-[11px] text-blue-400 hover:text-blue-300",
-							children: "Buka input"
-						})]
+					/* @__PURE__ */ import_jsx_runtime.jsx("div", { children: /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+						type: "email",
+						required: true,
+						autoComplete: "username",
+						value: email,
+						onChange: (e) => setEmail(e.target.value),
+						placeholder: "email@gmail.com",
+						className: "w-full px-3.5 py-2 text-sm rounded-lg bg-[#0A0A0B] border border-zinc-800 text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-zinc-500"
+					}) }),
+					/* @__PURE__ */ import_jsx_runtime.jsx("div", { children: /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+						type: "password",
+						required: true,
+						autoComplete: "current-password",
+						value: password,
+						onChange: (e) => setPassword(e.target.value),
+						placeholder: "Kata sandi",
+						className: "w-full px-3.5 py-2 text-sm rounded-lg bg-[#0A0A0B] border border-zinc-800 text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-zinc-500"
+					}) }),
+					formError && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+						className: "text-xs text-rose-400 leading-relaxed",
+						children: formError
 					}),
-					/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
-						className: "text-[11px] text-zinc-500 leading-relaxed",
-						children: [
-							"Ketuk ",
-							/* @__PURE__ */ import_jsx_runtime.jsx("strong", {
-								className: "text-zinc-300",
-								children: "Masuk Google via Browser"
-							}),
-							" di atas, login dengan Gmail pemilik di Chrome, lalu kirim balik ke APK atau tempel kodenya di sini."
-						]
-					}),
-					showBridgeInput && /* @__PURE__ */ import_jsx_runtime.jsxs("form", {
-						onSubmit: (e) => void handleApkBridgeSignIn(e),
-						className: "space-y-2",
-						children: [/* @__PURE__ */ import_jsx_runtime.jsx("textarea", {
-							rows: 2,
-							value: bridgeCode,
-							onChange: (e) => setBridgeCode(e.target.value),
-							placeholder: "Tempel ARIDOP1:... atau link login dari Chrome",
-							className: "w-full px-3 py-2 text-xs font-mono rounded-lg bg-[#141416] border border-zinc-800 text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-zinc-500"
-						}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-							type: "submit",
-							disabled: submitting,
-							className: "w-full py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white transition-colors disabled:opacity-60",
-							children: submitting ? "Memverifikasi kode..." : "Aktifkan Akses Admin di APK"
-						})]
+					/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+						type: "submit",
+						disabled: submitting || signingIn || !authReady,
+						className: "w-full inline-flex items-center justify-center gap-2 py-2 px-4 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-100 transition-colors disabled:opacity-60",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsx(Lock, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: !authReady ? "Memeriksa sesi..." : submitting ? "Memeriksa akun..." : "Masuk dengan Email & Sandi" })]
 					})
 				]
 			}),
@@ -55597,6 +56099,8 @@ var VALID_TABS = {
 	berkas: "files",
 	files: "files",
 	upload: "files",
+	gmail: "gmail",
+	email: "gmail",
 	kontak: "contact",
 	contact: "contact"
 };
@@ -55606,12 +56110,13 @@ var VALID_THEMES = [
 	"amber",
 	"rose"
 ];
-function HiddenTerminal({ open, onClose, initialSkill, user, authReady, isOwner, onSignIn, onSignOut, profile, projects, blogs, files, messages, theme, onNavigate, onChangeTheme, onExportBackup, onNotify }) {
+function HiddenTerminal({ open, onClose, initialSkill, user, authReady, isOwner, purchasedSkills, hasFullAccess, trialCredits, onConsumeTrialCredits, onBuySkill, onActivateFullAccess, onOpenCatalog, onSignIn, onSignOut, profile, projects, blogs, files, messages, theme, onNavigate, onChangeTheme, onExportBackup, onNotify }) {
+	const isVerifiedUser = Boolean(user && user.emailVerified);
 	const [activeSkill, setActiveSkill] = import_react.useState("python");
 	const [lines, setLines] = import_react.useState([{
 		id: 1,
 		kind: "output",
-		text: `${profile.siteName} Terminal — Coby siap membantu dengan skill Python, Java, JS/TS, SQL, Go, PHP, C++, HTML/CSS, Mobile, Kotlin, Android, iOS/Swift, Game & 3D, Debug, dan Review. Ketik "help" untuk daftar perintah.`
+		text: `${profile.siteName} Terminal — Mode Gratis memberi 200 token khusus tes Skill 1 Python (90 kredit/pertanyaan). Semua fitur & skill lain terkunci kecuali dibeli atau memakai Full Akses (${FULL_ACCESS_MONTHLY_PRICE}). Admin gratis penuh.`
 	}]);
 	const [input, setInput] = import_react.useState("");
 	const [busy, setBusy] = import_react.useState(false);
@@ -55638,15 +56143,30 @@ function HiddenTerminal({ open, onClose, initialSkill, user, authReady, isOwner,
 	}, [user?.uid]);
 	import_react.useEffect(() => {
 		if (open && initialSkill) {
-			setActiveSkill(initialSkill);
+			if (isSkillUnlockedForUser(initialSkill, isOwner, purchasedSkills, hasFullAccess)) setActiveSkill(initialSkill);
+			else setActiveSkill("python");
 			setShowSnippets(false);
 		}
-	}, [open, initialSkill]);
-	import_react.useEffect(() => {
-		if (open && isOwner && !showSnippets) setTimeout(() => inputRef.current?.focus(), 40);
 	}, [
 		open,
+		initialSkill,
 		isOwner,
+		purchasedSkills,
+		hasFullAccess
+	]);
+	import_react.useEffect(() => {
+		if (!isSkillUnlockedForUser(activeSkill, isOwner, purchasedSkills, hasFullAccess)) setActiveSkill("python");
+	}, [
+		activeSkill,
+		isOwner,
+		purchasedSkills,
+		hasFullAccess
+	]);
+	import_react.useEffect(() => {
+		if (open && isVerifiedUser && !showSnippets) setTimeout(() => inputRef.current?.focus(), 40);
+	}, [
+		open,
+		isVerifiedUser,
 		showSnippets
 	]);
 	import_react.useEffect(() => {
@@ -55733,29 +56253,46 @@ function HiddenTerminal({ open, onClose, initialSkill, user, authReady, isOwner,
 		}))]);
 	};
 	const buildWorkspaceContext = (targetFile) => {
-		const fileNames = files.map((f) => `${f.name} (${f.kind}, ${formatBytes(f.size)})`);
+		const canSeeFiles = canAccessAppFeature("files", isOwner, purchasedSkills, hasFullAccess);
+		const fileNames = canSeeFiles ? files.map((f) => `${f.name} (${f.kind}, ${formatBytes(f.size)})`) : [];
 		const parts = [
 			`Nama website: ${profile.siteName}`,
 			`Profil: ${profile.name} — ${profile.title} (${profile.location})`,
 			`Proyek (${projects.length}): ${projects.map((p) => p.title).join("; ") || "belum ada"}`,
 			`Artikel (${blogs.length}): ${blogs.map((b) => b.title).join("; ") || "belum ada"}`,
-			`Berkas (${files.length}): ${fileNames.join("; ") || "belum ada"}`,
+			canSeeFiles ? `Berkas (${files.length}): ${fileNames.join("; ") || "belum ada"}` : "Berkas: terkunci di Mode Gratis",
 			`Pesan kontak masuk: ${messages.length}`
 		];
-		if (targetFile?.textPreview) parts.push(`Isi berkas "${targetFile.name}":\n${targetFile.textPreview.slice(0, 12e3)}`);
+		if (canSeeFiles && targetFile?.textPreview) parts.push(`Isi berkas "${targetFile.name}":\n${targetFile.textPreview.slice(0, 12e3)}`);
 		return parts.join("\n");
 	};
 	const askCoby = async (question, skill, targetFile) => {
 		const cleaned = question.trim();
-		if (!cleaned || !user || !isOwner) return;
+		if (!cleaned || !user || !isVerifiedUser) return;
+		if (!isSkillUnlockedForUser(skill, isOwner, purchasedSkills, hasFullAccess)) {
+			const skillMeta = COBY_SKILL_MAP[skill];
+			pushLines([{
+				kind: "error",
+				text: `Skill "${skillMeta.label}" terkunci (${skillMeta.price ?? "Berbayar"}). Mode gratis hanya memberi tes Skill 1 Python (200 token). Beli item "${skillMeta.label}" atau aktifkan Full Akses (${FULL_ACCESS_MONTHLY_PRICE}).`
+			}]);
+			return;
+		}
+		const unlimited = hasUnlimitedSkillAccess(skill, isOwner, purchasedSkills, hasFullAccess);
+		if (!unlimited && trialCredits < 90) {
+			pushLines([{
+				kind: "error",
+				text: `Token gratis habis (sisa ${trialCredits} token; butuh 90 token per pertanyaan Python). Beli "Skill Python Tanpa Batas" (${COBY_SKILL_MAP.python.price ?? "Rp 75.000"}) atau aktifkan Full Akses (${FULL_ACCESS_MONTHLY_PRICE}).`
+			}]);
+			return;
+		}
 		setBusy(true);
 		try {
 			const idToken = await user.getIdToken();
-			const history = lines.filter((l) => l.kind === "input" || l.kind === "ai").slice(-10).map((l) => ({
+			const chatHistory = lines.filter((l) => l.kind === "input" || l.kind === "ai").slice(-10).map((l) => ({
 				role: l.kind === "ai" ? "assistant" : "user",
 				text: l.kind === "input" ? l.text.replace(/^\$\s*/, "") : l.text
 			}));
-			const { ok, data } = await safeJsonFetch("/api/ai/generate", {
+			const { ok, unreachableBackend, data } = await safeJsonFetch("/api/ai/generate", {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
@@ -55766,23 +56303,40 @@ function HiddenTerminal({ open, onClose, initialSkill, user, authReady, isOwner,
 					type: "terminal",
 					skill,
 					context: buildWorkspaceContext(targetFile),
-					history
+					history: chatHistory
 				})
 			});
-			if (!ok || data.error) pushLines([{
-				kind: "error",
-				text: `Coby error: ${data.error || "Gagal mendapatkan jawaban."}`
-			}]);
-			else pushLines([{
-				kind: "ai",
-				skill,
-				prompt: cleaned,
-				text: String(data.result).trim()
-			}]);
+			if (!ok || data.error || !data.result) {
+				if (unreachableBackend) pushLines([{
+					kind: "error",
+					text: "Server Coby AI belum terhubung dari perangkat ini. Periksa koneksi atau URL Server APK tanpa mengurangi token Anda."
+				}]);
+				else pushLines([{
+					kind: "error",
+					text: `Coby error: ${data.error || "Gagal mendapatkan jawaban."}`
+				}]);
+			} else {
+				let creditNote = "";
+				if (!unlimited) try {
+					creditNote = `\n\n[Mode Gratis: -90 token · Sisa token: ${await onConsumeTrialCredits(90)}]`;
+				} catch (creditErr) {
+					pushLines([{
+						kind: "error",
+						text: creditErr instanceof Error ? creditErr.message : "Gagal memotong token uji coba Python."
+					}]);
+					return;
+				}
+				pushLines([{
+					kind: "ai",
+					skill,
+					prompt: cleaned,
+					text: `${String(data.result).trim()}${creditNote}`
+				}]);
+			}
 		} catch {
 			pushLines([{
 				kind: "error",
-				text: "Tidak dapat menghubungi Coby di server. Periksa koneksi lalu coba lagi."
+				text: "Gagal menghubungi server Coby AI. Token Anda tidak dipotong."
 			}]);
 		} finally {
 			setBusy(false);
@@ -55844,7 +56398,7 @@ function HiddenTerminal({ open, onClose, initialSkill, user, authReady, isOwner,
 	};
 	const runCommand = (raw) => {
 		const trimmed = raw.trim();
-		if (!trimmed || busy || !isOwner) return;
+		if (!trimmed || busy || !isVerifiedUser) return;
 		setShowSnippets(false);
 		setHistory((prev) => [trimmed, ...prev.slice(0, 29)]);
 		setHistoryIndex(-1);
@@ -55856,8 +56410,16 @@ function HiddenTerminal({ open, onClose, initialSkill, user, authReady, isOwner,
 			text: `$ ${trimmed}`
 		}]);
 		const shortcutSkill = COBY_ALIAS_MAP[cmd];
-		if (shortcutSkill && cmd !== "umum" && cmd !== "general" && argText) {
+		if (shortcutSkill && argText) {
 			const effectiveSkill = cmd === "copilot" || cmd === "ai" ? activeSkill : shortcutSkill;
+			if (!isSkillUnlockedForUser(effectiveSkill, isOwner, purchasedSkills, hasFullAccess)) {
+				const meta = COBY_SKILL_MAP[effectiveSkill];
+				pushLines([{
+					kind: "error",
+					text: `Skill "${meta.label}" terkunci (${meta.price ?? "Berbayar"}). Mode gratis hanya memberi tes Skill 1 Python (200 token, 90/tanya). Beli item ini atau Full Akses (${FULL_ACCESS_MONTHLY_PRICE}).`
+				}]);
+				return;
+			}
 			setActiveSkill(effectiveSkill);
 			askCoby(argText, effectiveSkill);
 			return;
@@ -55867,37 +56429,30 @@ function HiddenTerminal({ open, onClose, initialSkill, user, authReady, isOwner,
 				pushLines([{
 					kind: "output",
 					text: [
-						"Coby Copilot Gratis (multi-turn, khusus akun pemilik):",
-						"  copilot <tugas>        Tanya Coby Copilot langsung dengan riwayat chat aktif",
-						"  skills                 Daftar seluruh skill bahasa & engineering Coby",
-						"  skill <nama>           Ganti skill aktif (python|java|js|sql|go|php|cpp|web|mobile|kt|android|ios|game|debug|review|umum)",
-						"  py <tugas>             Tanya Coby dengan skill Python",
-						"  java <tugas>           Tanya Coby dengan skill Java",
-						"  js <tugas>             Tanya Coby dengan skill JavaScript / TypeScript",
-						"  sql <tugas>            Tanya Coby dengan skill SQL",
-						"  mobile|kt|android|ios  Skill pengembangan aplikasi mobile (Android 10 - 17+, Kotlin, Swift)",
-						"  game <tugas>           Skill Game & 3D (karakter, musuh/AI, fisika, Three.js, Unity, Godot)",
-						"  go|php|cpp|web <tugas> Shortcut skill lainnya",
-						"  debug|review <kode>    Bantu lacak bug atau tinjau kualitas kode",
-						"  snippets               Lihat snippet yang tersimpan di cloud akun Anda",
+						`Coby Copilot (${isOwner ? "Admin — Semua Fitur & Skill Gratis" : hasFullAccess ? "Full Akses 500k/bulan Aktif" : `Mode Gratis — Sisa ${trialCredits}/200 Token (Hanya Tes Skill 1 Python, 90/tanya)`}):`,
+						"  py <tugas>             Tes Skill 1 Python (90 token/tanya di Mode Gratis; unlimited jika dibeli)",
+						"  skills                 Daftar seluruh skill & status kunci akun Anda",
+						"  skill <nama>           Pilih skill yang sudah terbuka di akun Anda",
+						"  copilot <tugas>        Tanya skill yang sedang aktif",
+						isOwner ? "  snippets               Lihat snippet yang tersimpan di cloud Admin" : "",
 						"",
 						"Perintah workspace:",
-						"  status                 Ringkasan workspace & penyimpanan",
-						"  ls | files             Daftar berkas unggahan",
-						"  cat <nama-berkas>      Lihat pratinjau berkas teks",
-						"  ask <berkas> <tanya>   Minta Coby menganalisis isi berkas",
-						"  profile | projects | blogs | messages",
-						"  open <menu>            Buka halaman (tentang|portofolio|blog|studio|berkas|kontak)",
-						"  theme <warna>          Ubah aksen (cobalt|emerald|amber|rose)",
-						"  export                 Unduh backup JSON",
+						"  status                 Ringkasan token, akses & workspace",
+						"  ls | files | cat       Akses File Vault (Terkunci di Mode Gratis)",
+						"  open <menu>            Buka halaman (tentang|portofolio|blog|studio|berkas|gmail|kontak)",
 						"  clear | logout | exit"
-					].join("\n")
+					].filter(Boolean).join("\n")
 				}]);
 				break;
 			case "skills":
 				pushLines([{
 					kind: "output",
-					text: COBY_SKILLS.map((s) => `${s.id === activeSkill ? "*" : " "} ${s.alias.padEnd(7)} ${s.label.padEnd(10)} — ${s.description}`).join("\n")
+					text: COBY_SKILLS.map((s) => {
+						const unlocked = isSkillUnlockedForUser(s.id, isOwner, purchasedSkills, hasFullAccess);
+						const unlimited = hasUnlimitedSkillAccess(s.id, isOwner, purchasedSkills, hasFullAccess);
+						const badge = isOwner ? "[ADMIN GRATIS]" : hasFullAccess ? "[FULL AKSES]" : unlimited ? "[DIBELI · UNLIMITED]" : FREE_USER_SKILLS.has(s.id) ? `[TES GRATIS · ${trialCredits} TOKEN]` : `[TERKUNCI · ${s.price ?? "Beli"}]`;
+						return `${s.id === activeSkill ? "*" : " "} ${s.alias.padEnd(7)} ${s.label.padEnd(18)} ${unlocked ? badge : `[TERKUNCI · ${s.price ?? "Beli"}]`}`;
+					}).join("\n")
 				}]);
 				break;
 			case "skill": {
@@ -55905,7 +56460,15 @@ function HiddenTerminal({ open, onClose, initialSkill, user, authReady, isOwner,
 				if (!mapped) {
 					pushLines([{
 						kind: "error",
-						text: "Skill tidak dikenal. Gunakan: python, java, js, sql, go, php, cpp, web, mobile, kt, android, ios, game, debug, review, umum"
+						text: "Skill tidak dikenal. Gunakan: python, umum, heck, java, js, sql, go, php, cpp, web, mobile, kt, android, ios, game, debug, review"
+					}]);
+					break;
+				}
+				if (!isSkillUnlockedForUser(mapped, isOwner, purchasedSkills, hasFullAccess)) {
+					const meta = COBY_SKILL_MAP[mapped];
+					pushLines([{
+						kind: "error",
+						text: `Skill "${meta.label}" (${meta.price ?? "Berbayar"}) terkunci. Mode gratis hanya untuk tes Skill 1 Python. Beli item ini atau Full Akses (${FULL_ACCESS_MONTHLY_PRICE}).`
 					}]);
 					break;
 				}
@@ -55917,6 +56480,13 @@ function HiddenTerminal({ open, onClose, initialSkill, user, authReady, isOwner,
 				break;
 			}
 			case "snippets":
+				if (!isOwner) {
+					pushLines([{
+						kind: "error",
+						text: "Penyimpanan cloud snippet khusus akun Admin. Gunakan tombol Salin pada balasan Coby."
+					}]);
+					break;
+				}
 				setShowSnippets(true);
 				break;
 			case "status": {
@@ -55926,14 +56496,15 @@ function HiddenTerminal({ open, onClose, initialSkill, user, authReady, isOwner,
 					kind: "output",
 					text: [
 						`Website       : ${profile.siteName}`,
-						`Pemilik       : ${user?.email ?? "ari905771@gmail.com"}`,
+						`Akun          : ${user?.email ?? "ari905771@gmail.com"}`,
+						`Paket Akses   : ${isOwner ? "Admin (Semua Gratis Tanpa Batas)" : hasFullAccess ? `Full Akses (${FULL_ACCESS_MONTHLY_PRICE})` : `Mode Gratis (${trialCredits}/200 token · Tes Python 90/tanya)`}`,
 						`Skill Aktif   : ${COBY_SKILL_MAP[activeSkill].label}`,
+						`Item Dibeli   : ${purchasedSkills.length} item`,
 						`Tema Aksen    : ${theme}`,
 						`Proyek        : ${projects.length}`,
 						`Artikel       : ${blogs.length}`,
-						`Berkas        : ${files.length}`,
+						`Berkas        : ${canAccessAppFeature("files", isOwner, purchasedSkills, hasFullAccess) ? files.length : "Terkunci (Mode Gratis)"}`,
 						`CV Utama      : ${cv ? cv.name : "(belum dipilih)"}`,
-						`Pesan Masuk   : ${messages.length}`,
 						`Penyimpanan   : ${formatBytes(bytes)}`
 					].join("\n")
 				}]);
@@ -55941,6 +56512,13 @@ function HiddenTerminal({ open, onClose, initialSkill, user, authReady, isOwner,
 			}
 			case "ls":
 			case "files":
+				if (!canAccessAppFeature("files", isOwner, purchasedSkills, hasFullAccess)) {
+					pushLines([{
+						kind: "error",
+						text: `Fitur Berkas terkunci di Mode Gratis. Beli "Paket Upload & File Vault" atau Full Akses (${FULL_ACCESS_MONTHLY_PRICE}).`
+					}]);
+					break;
+				}
 				if (files.length === 0) pushLines([{
 					kind: "output",
 					text: "(tidak ada berkas di vault)"
@@ -55951,6 +56529,13 @@ function HiddenTerminal({ open, onClose, initialSkill, user, authReady, isOwner,
 				}]);
 				break;
 			case "cat": {
+				if (!canAccessAppFeature("files", isOwner, purchasedSkills, hasFullAccess)) {
+					pushLines([{
+						kind: "error",
+						text: `Fitur Berkas terkunci di Mode Gratis. Beli "Paket Upload & File Vault" atau Full Akses (${FULL_ACCESS_MONTHLY_PRICE}).`
+					}]);
+					break;
+				}
 				if (!argText) {
 					pushLines([{
 						kind: "error",
@@ -55977,6 +56562,13 @@ function HiddenTerminal({ open, onClose, initialSkill, user, authReady, isOwner,
 				break;
 			}
 			case "ask": {
+				if (!canAccessAppFeature("files", isOwner, purchasedSkills, hasFullAccess)) {
+					pushLines([{
+						kind: "error",
+						text: `Fitur analisis Berkas terkunci di Mode Gratis. Beli "Paket Upload & File Vault" atau Full Akses (${FULL_ACCESS_MONTHLY_PRICE}).`
+					}]);
+					break;
+				}
 				if (args.length < 2) {
 					pushLines([{
 						kind: "error",
@@ -56081,7 +56673,7 @@ function HiddenTerminal({ open, onClose, initialSkill, user, authReady, isOwner,
 			case "whoami":
 				pushLines([{
 					kind: "output",
-					text: `${user?.email ?? "ari905771@gmail.com"} (Pemilik)`
+					text: `${user?.email ?? "ari905771@gmail.com"} (${isOwner ? "Admin — Semua Gratis" : "Pengguna"})`
 				}]);
 				break;
 			case "date":
@@ -56149,16 +56741,16 @@ function HiddenTerminal({ open, onClose, initialSkill, user, authReady, isOwner,
 						/* @__PURE__ */ import_jsx_runtime.jsx(Sparkles, { className: "w-3.5 h-3.5 text-zinc-400 shrink-0" }),
 						/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
 							className: "truncate",
-							children: ["Terminal & Coby Copilot — ", profile.siteName]
+							children: ["Terminal & Coby — ", profile.siteName]
 						}),
 						/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-							className: "hidden sm:inline-block px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-sans font-medium text-emerald-300 shrink-0",
-							children: "Copilot Gratis"
+							className: `hidden sm:inline-block px-2 py-0.5 rounded border text-[10px] font-sans font-medium shrink-0 ${isOwner || hasFullAccess ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300" : trialCredits >= 90 ? "bg-blue-500/15 border-blue-500/30 text-blue-300" : "bg-rose-500/15 border-rose-500/30 text-rose-300"}`,
+							children: isOwner ? "Admin Gratis Penuh" : hasFullAccess ? "Full Akses Aktif" : `Token: ${trialCredits}/200 (90/tanya)`
 						})
 					]
 				}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 					className: "flex items-center gap-2 shrink-0",
-					children: [isOwner && /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+					children: [isVerifiedUser && /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [isOwner && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 						type: "button",
 						onClick: () => setShowSnippets((prev) => !prev),
 						className: `px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors whitespace-nowrap ${showSnippets ? "bg-zinc-800 border-zinc-600 text-zinc-100" : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-100"}`,
@@ -56186,7 +56778,7 @@ function HiddenTerminal({ open, onClose, initialSkill, user, authReady, isOwner,
 			}), !authReady ? /* @__PURE__ */ import_jsx_runtime.jsx("div", {
 				className: "flex-1 flex items-center justify-center p-6 text-xs text-zinc-400",
 				children: "Memeriksa akses akun..."
-			}) : !user || !isOwner ? /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+			}) : !isVerifiedUser ? /* @__PURE__ */ import_jsx_runtime.jsx("div", {
 				className: "flex-1 flex flex-col items-center justify-center p-6 sm:p-8 text-center overflow-y-auto",
 				children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 					className: "w-full max-w-sm space-y-5",
@@ -56194,17 +56786,21 @@ function HiddenTerminal({ open, onClose, initialSkill, user, authReady, isOwner,
 						className: "flex flex-col items-center space-y-3",
 						children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
 							className: "w-11 h-11 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center",
-							children: /* @__PURE__ */ import_jsx_runtime.jsx(Lock, { className: `w-5 h-5 ${user ? "text-rose-400" : "text-zinc-200"}` })
+							children: /* @__PURE__ */ import_jsx_runtime.jsx(Lock, { className: `w-5 h-5 ${user ? "text-amber-400" : "text-zinc-200"}` })
 						}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 							className: "space-y-1.5",
 							children: [/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
 								className: "font-serif text-xl text-zinc-50",
-								children: user ? "Verifikasi / Akses Ditolak" : "Akses Khusus Pemilik"
+								children: user ? "Verifikasi Email Akun Anda" : "Masuk untuk Coby Copilot"
 							}), /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
 								className: "text-xs text-zinc-400 leading-relaxed",
 								children: [
-									"Terminal & Coby dikunci khusus untuk akun pemilik (",
-									OWNER_EMAIL,
+									"Mode gratis memberi ",
+									200,
+									" token khusus tes Skill 1 Python (",
+									90,
+									" kredit/pertanyaan). Fitur & skill lain terbuka dengan membeli item atau Full Akses (",
+									FULL_ACCESS_MONTHLY_PRICE,
 									")."
 								]
 							})]
@@ -56216,186 +56812,237 @@ function HiddenTerminal({ open, onClose, initialSkill, user, authReady, isOwner,
 						authReady,
 						onGoogleSignIn: handleSignInClick,
 						onSignOut,
+						onViewCatalog: onOpenCatalog,
 						onEmailSuccess: (signedUser) => {
-							if (isVerifiedOwner(signedUser)) onNotify("Berhasil masuk sebagai pemilik Web Aridop.");
+							if (isVerifiedOwner(signedUser)) onNotify("Berhasil masuk sebagai Admin Web Aridop. Semua skill & token gratis penuh.");
+							else if (signedUser.emailVerified) onNotify(`Berhasil masuk sebagai ${signedUser.email}. Mode Gratis: 200 token tes Python aktif.`);
 						},
 						onNotify
 					})]
 				})
-			}) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-				className: "flex items-center gap-1.5 px-4 py-2 border-b border-zinc-800/80 bg-[#111114] overflow-x-auto",
-				children: COBY_SKILLS.map((skill) => {
-					const active = activeSkill === skill.id;
-					return /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-						type: "button",
-						onClick: () => {
-							setActiveSkill(skill.id);
-							setShowSnippets(false);
-						},
-						className: `px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 border ${active ? "bg-zinc-100 text-zinc-950 border-zinc-100" : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-zinc-100 hover:border-zinc-700"}`,
-						title: skill.description,
-						children: skill.label
-					}, skill.id);
-				})
-			}), showSnippets ? /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-				className: "flex-1 overflow-y-auto p-4 space-y-3",
-				children: [
-					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: "flex items-center justify-between gap-3 flex-wrap",
-						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
-							className: "text-xs text-zinc-400",
-							children: ["Snippet tersimpan pribadi di akun ", user.email]
-						}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-							className: "flex items-center gap-3",
-							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-								type: "button",
-								disabled: loadingSnippets,
-								onClick: () => void loadSnippets({
-									reset: true,
-									filter: snippetFilter,
-									force: true
-								}),
-								className: "inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-50",
-								title: "Muat ulang dari server",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsx(RefreshCw, { className: `w-3.5 h-3.5 ${loadingSnippets ? "animate-spin" : ""}` }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Muat ulang" })]
-							}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-								type: "button",
-								onClick: () => setShowSnippets(false),
-								className: "text-xs text-zinc-300 hover:text-white underline underline-offset-4",
-								children: "Kembali ke terminal"
-							})]
-						})]
-					}),
-					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: "flex items-center gap-1.5 overflow-x-auto pb-1",
-						children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-							type: "button",
-							onClick: () => setSnippetFilter("all"),
-							className: `px-2.5 py-1 rounded-md text-[11px] font-medium border whitespace-nowrap shrink-0 transition-colors ${snippetFilter === "all" ? "bg-zinc-100 text-zinc-950 border-zinc-100" : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-zinc-100"}`,
-							children: "Semua"
-						}), COBY_SKILLS.map((skill) => {
-							const active = snippetFilter === skill.id;
-							return /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-								type: "button",
-								onClick: () => setSnippetFilter(skill.id),
-								className: `px-2.5 py-1 rounded-md text-[11px] font-medium border whitespace-nowrap shrink-0 transition-colors ${active ? "bg-zinc-100 text-zinc-950 border-zinc-100" : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-zinc-100"}`,
-								children: skill.label
-							}, skill.id);
-						})]
-					}),
-					loadingSnippets ? /* @__PURE__ */ import_jsx_runtime.jsx("p", {
-						className: "text-xs text-zinc-500 py-8 text-center",
-						children: "Memuat snippet..."
-					}) : snippets.length === 0 ? /* @__PURE__ */ import_jsx_runtime.jsx("p", {
-						className: "text-xs text-zinc-500 py-12 text-center",
-						children: snippetFilter === "all" ? "Belum ada snippet tersimpan. Klik ikon Simpan pada balasan Coby untuk menyimpannya di cloud akun Anda." : `Belum ada snippet untuk skill ${COBY_SKILL_MAP[snippetFilter]?.label ?? snippetFilter}.`
-					}) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [snippets.map((item) => /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: "rounded-xl bg-[#141416] border border-zinc-800 p-4 space-y-2.5",
-						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-							className: "flex items-start justify-between gap-3",
-							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "min-w-0",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
-									className: "text-[11px] text-zinc-400",
-									children: [
-										COBY_SKILL_MAP[item.skill]?.label ?? item.skill,
-										" · ",
-										item.createdAtText
-									]
-								}), /* @__PURE__ */ import_jsx_runtime.jsx("h3", {
-									className: "text-xs font-semibold text-zinc-100 mt-0.5 truncate",
-									children: item.title
-								})]
-							}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-								type: "button",
-								onClick: () => void handleDeleteSnippet(item.id),
-								className: "p-1.5 rounded text-zinc-500 hover:text-rose-400 hover:bg-zinc-800 shrink-0",
-								"aria-label": "Hapus snippet",
-								children: /* @__PURE__ */ import_jsx_runtime.jsx(Trash2, { className: "w-3.5 h-3.5" })
-							})]
-						}), /* @__PURE__ */ import_jsx_runtime.jsx("pre", {
-							className: "text-xs font-mono text-zinc-300 whitespace-pre-wrap break-words bg-[#0A0A0B] border border-zinc-800/80 rounded-lg p-3 max-h-60 overflow-y-auto",
-							children: item.output
-						})]
-					}, item.id)), snippetHasMore && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-						className: "flex justify-center pt-2",
-						children: /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-							type: "button",
-							disabled: loadingMoreSnippets,
-							onClick: () => void loadSnippets({
-								reset: false,
-								filter: snippetFilter
+			}) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [
+				!isOwner && !hasFullAccess && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-zinc-800/80 bg-[#101014] text-[11px]",
+					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+						className: "text-zinc-300",
+						children: [
+							"Mode Gratis:",
+							" ",
+							/* @__PURE__ */ import_jsx_runtime.jsxs("strong", {
+								className: trialCredits >= 90 ? "text-blue-300" : "text-rose-400",
+								children: [
+									trialCredits,
+									" / ",
+									200,
+									" token"
+								]
 							}),
-							className: "px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200 transition-colors disabled:opacity-60",
-							children: loadingMoreSnippets ? "Memuat..." : "Muat lebih banyak"
-						})
-					})] })
-				]
-			}) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-				ref: scrollRef,
-				onClick: () => inputRef.current?.focus(),
-				className: "flex-1 overflow-y-auto p-4 font-mono text-xs leading-relaxed space-y-3",
-				children: [lines.map((line) => /* @__PURE__ */ import_jsx_runtime.jsx("div", { children: line.kind === "ai" ? /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-					className: "bg-zinc-900/70 border border-zinc-800/80 rounded-xl p-3 space-y-2",
-					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: "flex items-center justify-between gap-3 border-b border-zinc-800/80 pb-2",
-						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-							className: "text-[11px] text-zinc-400",
-							children: ["Coby · ", COBY_SKILL_MAP[line.skill ?? "general"].label]
-						}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-							className: "flex items-center gap-1.5",
+							" ",
+							"· Tes Skill 1 Python (",
+							90,
+							" token/tanya)"
+						]
+					}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "flex items-center gap-2",
+						children: [!purchasedSkills.includes("python") && onBuySkill && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+							type: "button",
+							onClick: () => onBuySkill("python", COBY_SKILL_MAP.python.price),
+							className: "px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-100 font-medium transition-colors",
+							children: "Beli Python Unlimited"
+						}), onActivateFullAccess && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+							type: "button",
+							onClick: onActivateFullAccess,
+							className: "px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-medium transition-colors",
+							children: [
+								"Full Akses (",
+								"Rp 500.000 / bulan",
+								")"
+							]
+						})]
+					})]
+				}),
+				/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+					className: "flex items-center gap-1.5 px-4 py-2 border-b border-zinc-800/80 bg-[#111114] overflow-x-auto",
+					children: COBY_SKILLS.map((skill) => {
+						const active = activeSkill === skill.id;
+						const unlocked = isSkillUnlockedForUser(skill.id, isOwner, purchasedSkills, hasFullAccess);
+						return /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+							type: "button",
+							onClick: () => {
+								if (!unlocked) {
+									if (onBuySkill) onBuySkill(skill.id, skill.price);
+									else onNotify(`Skill ${skill.label} (${skill.price ?? "Berbayar"}) terkunci. Beli item ini atau Full Akses (${FULL_ACCESS_MONTHLY_PRICE}).`, "error");
+									return;
+								}
+								setActiveSkill(skill.id);
+								setShowSnippets(false);
+							},
+							className: `inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 border ${active ? "bg-zinc-100 text-zinc-950 border-zinc-100" : unlocked ? "bg-zinc-900 text-zinc-300 border-zinc-800 hover:text-zinc-100 hover:border-zinc-700" : "bg-zinc-950 text-zinc-500 border-zinc-800/70 hover:text-zinc-300 hover:border-zinc-700"}`,
+							title: unlocked ? skill.description : `Terkunci (${skill.price ?? "Berbayar"}) — Beli item ${skill.label} atau Full Akses ${FULL_ACCESS_MONTHLY_PRICE}`,
+							children: [!unlocked && /* @__PURE__ */ import_jsx_runtime.jsx(Lock, { className: "w-2.5 h-2.5 text-amber-400 shrink-0" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: skill.label })]
+						}, skill.id);
+					})
+				}),
+				showSnippets ? /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "flex-1 overflow-y-auto p-4 space-y-3",
+					children: [
+						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "flex items-center justify-between gap-3 flex-wrap",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+								className: "text-xs text-zinc-400",
+								children: ["Snippet tersimpan pribadi di akun ", user?.email ?? "ari905771@gmail.com"]
+							}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "flex items-center gap-3",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+									type: "button",
+									disabled: loadingSnippets,
+									onClick: () => void loadSnippets({
+										reset: true,
+										filter: snippetFilter,
+										force: true
+									}),
+									className: "inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-50",
+									title: "Muat ulang dari server",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx(RefreshCw, { className: `w-3.5 h-3.5 ${loadingSnippets ? "animate-spin" : ""}` }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Muat ulang" })]
+								}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+									type: "button",
+									onClick: () => setShowSnippets(false),
+									className: "text-xs text-zinc-300 hover:text-white underline underline-offset-4",
+									children: "Kembali ke terminal"
+								})]
+							})]
+						}),
+						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "flex items-center gap-1.5 overflow-x-auto pb-1",
 							children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
 								type: "button",
-								onClick: (e) => {
-									e.stopPropagation();
-									handleCopy(line);
-								},
-								className: "inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800",
-								children: copiedId === line.id ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Check, { className: "w-3 h-3" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Disalin" })] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Copy, { className: "w-3 h-3" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Salin" })] })
-							}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-								type: "button",
-								disabled: savingId === line.id,
-								onClick: (e) => {
-									e.stopPropagation();
-									handleSaveLine(line);
-								},
-								className: "inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 disabled:opacity-50",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsx(Bookmark, { className: "w-3 h-3" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: savingId === line.id ? "Menyimpan..." : "Simpan" })]
+								onClick: () => setSnippetFilter("all"),
+								className: `px-2.5 py-1 rounded-md text-[11px] font-medium border whitespace-nowrap shrink-0 transition-colors ${snippetFilter === "all" ? "bg-zinc-100 text-zinc-950 border-zinc-100" : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-zinc-100"}`,
+								children: "Semua"
+							}), COBY_SKILLS.map((skill) => {
+								const active = snippetFilter === skill.id;
+								return /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+									type: "button",
+									onClick: () => setSnippetFilter(skill.id),
+									className: `px-2.5 py-1 rounded-md text-[11px] font-medium border whitespace-nowrap shrink-0 transition-colors ${active ? "bg-zinc-100 text-zinc-950 border-zinc-100" : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-zinc-100"}`,
+									children: skill.label
+								}, skill.id);
 							})]
-						})]
-					}), /* @__PURE__ */ import_jsx_runtime.jsx("pre", {
-						className: "whitespace-pre-wrap break-words text-zinc-200",
-						children: line.text
-					})]
-				}) : /* @__PURE__ */ import_jsx_runtime.jsx("pre", {
-					className: `whitespace-pre-wrap break-words ${line.kind === "input" ? "text-zinc-100 font-medium" : line.kind === "error" ? "text-rose-400" : "text-zinc-400"}`,
-					children: line.text
-				}) }, line.id)), busy && /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
-					className: "text-zinc-500 font-mono text-xs",
-					children: [
-						"Coby (",
-						COBY_SKILL_MAP[activeSkill].label,
-						") sedang menyusun jawaban..."
+						}),
+						loadingSnippets ? /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+							className: "text-xs text-zinc-500 py-8 text-center",
+							children: "Memuat snippet..."
+						}) : snippets.length === 0 ? /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+							className: "text-xs text-zinc-500 py-12 text-center",
+							children: snippetFilter === "all" ? "Belum ada snippet tersimpan. Klik ikon Simpan pada balasan Coby untuk menyimpannya di cloud akun Anda." : `Belum ada snippet untuk skill ${COBY_SKILL_MAP[snippetFilter]?.label ?? snippetFilter}.`
+						}) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [snippets.map((item) => /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "rounded-xl bg-[#141416] border border-zinc-800 p-4 space-y-2.5",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "flex items-start justify-between gap-3",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "min-w-0",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+										className: "text-[11px] text-zinc-400",
+										children: [
+											COBY_SKILL_MAP[item.skill]?.label ?? item.skill,
+											" · ",
+											item.createdAtText
+										]
+									}), /* @__PURE__ */ import_jsx_runtime.jsx("h3", {
+										className: "text-xs font-semibold text-zinc-100 mt-0.5 truncate",
+										children: item.title
+									})]
+								}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+									type: "button",
+									onClick: () => void handleDeleteSnippet(item.id),
+									className: "p-1.5 rounded text-zinc-500 hover:text-rose-400 hover:bg-zinc-800 shrink-0",
+									"aria-label": "Hapus snippet",
+									children: /* @__PURE__ */ import_jsx_runtime.jsx(Trash2, { className: "w-3.5 h-3.5" })
+								})]
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("pre", {
+								className: "text-xs font-mono text-zinc-300 whitespace-pre-wrap break-words bg-[#0A0A0B] border border-zinc-800/80 rounded-lg p-3 max-h-60 overflow-y-auto",
+								children: item.output
+							})]
+						}, item.id)), snippetHasMore && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+							className: "flex justify-center pt-2",
+							children: /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+								type: "button",
+								disabled: loadingMoreSnippets,
+								onClick: () => void loadSnippets({
+									reset: false,
+									filter: snippetFilter
+								}),
+								className: "px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200 transition-colors disabled:opacity-60",
+								children: loadingMoreSnippets ? "Memuat..." : "Muat lebih banyak"
+							})
+						})] })
 					]
-				})]
-			}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-				className: "flex items-center gap-2 px-4 py-3 border-t border-zinc-800 bg-[#111114] font-mono text-xs",
-				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-					className: "text-zinc-500 select-none whitespace-nowrap",
-					children: [COBY_SKILL_MAP[activeSkill].alias, " $"]
-				}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
-					ref: inputRef,
-					type: "text",
-					disabled: busy,
-					value: input,
-					onChange: (e) => setInput(e.target.value),
-					onKeyDown: handleKeyDown,
-					placeholder: COBY_SKILL_MAP[activeSkill].samplePrompt,
-					autoComplete: "off",
-					spellCheck: false,
-					className: "flex-1 bg-transparent text-zinc-100 placeholder-zinc-600 focus:outline-none disabled:opacity-60"
-				})]
-			})] })] })]
+				}) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					ref: scrollRef,
+					onClick: () => inputRef.current?.focus(),
+					className: "flex-1 overflow-y-auto p-4 font-mono text-xs leading-relaxed space-y-3",
+					children: [lines.map((line) => /* @__PURE__ */ import_jsx_runtime.jsx("div", { children: line.kind === "ai" ? /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "bg-zinc-900/70 border border-zinc-800/80 rounded-xl p-3 space-y-2",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "flex items-center justify-between gap-3 border-b border-zinc-800/80 pb-2",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+								className: "text-[11px] text-zinc-400",
+								children: ["Coby · ", COBY_SKILL_MAP[line.skill ?? "general"].label]
+							}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "flex items-center gap-1.5",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+									type: "button",
+									onClick: (e) => {
+										e.stopPropagation();
+										handleCopy(line);
+									},
+									className: "inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800",
+									children: copiedId === line.id ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Check, { className: "w-3 h-3" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Disalin" })] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Copy, { className: "w-3 h-3" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Salin" })] })
+								}), isOwner && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+									type: "button",
+									disabled: savingId === line.id,
+									onClick: (e) => {
+										e.stopPropagation();
+										handleSaveLine(line);
+									},
+									className: "inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 disabled:opacity-50",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx(Bookmark, { className: "w-3 h-3" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: savingId === line.id ? "Menyimpan..." : "Simpan" })]
+								})]
+							})]
+						}), /* @__PURE__ */ import_jsx_runtime.jsx("pre", {
+							className: "whitespace-pre-wrap break-words text-zinc-200",
+							children: line.text
+						})]
+					}) : /* @__PURE__ */ import_jsx_runtime.jsx("pre", {
+						className: `whitespace-pre-wrap break-words ${line.kind === "input" ? "text-zinc-100 font-medium" : line.kind === "error" ? "text-rose-400" : "text-zinc-400"}`,
+						children: line.text
+					}) }, line.id)), busy && /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+						className: "text-zinc-500 font-mono text-xs",
+						children: [
+							"Coby (",
+							COBY_SKILL_MAP[activeSkill].label,
+							") sedang menyusun jawaban..."
+						]
+					})]
+				}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "flex items-center gap-2 px-4 py-3 border-t border-zinc-800 bg-[#111114] font-mono text-xs",
+					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+						className: "text-zinc-500 select-none whitespace-nowrap",
+						children: [COBY_SKILL_MAP[activeSkill].alias, " $"]
+					}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+						ref: inputRef,
+						type: "text",
+						disabled: busy,
+						value: input,
+						onChange: (e) => setInput(e.target.value),
+						onKeyDown: handleKeyDown,
+						placeholder: COBY_SKILL_MAP[activeSkill].samplePrompt,
+						autoComplete: "off",
+						spellCheck: false,
+						className: "flex-1 bg-transparent text-zinc-100 placeholder-zinc-600 focus:outline-none disabled:opacity-60"
+					})]
+				})] })
+			] })]
 		})
 	});
 }
@@ -110834,7 +111481,7 @@ function applyPrimaryColor(group, colorHex, metalness, roughness) {
 		});
 	});
 }
-function GameStudio3D({ accentButtonClass, isOwner = false, onViewCatalog, onLoginClick, onNotify }) {
+function GameStudio3D({ accentButtonClass, isOwner = false, isSignedIn = false, onViewCatalog, onLoginClick, onNotify }) {
 	const mountRef = import_react.useRef(null);
 	const importModelInputRef = import_react.useRef(null);
 	const importJsonInputRef = import_react.useRef(null);
@@ -111768,26 +112415,23 @@ function GameStudio3D({ accentButtonClass, isOwner = false, onViewCatalog, onLog
 				onChange: (e) => void handleImportJson(e),
 				className: "sr-only"
 			}),
-			!isOwner && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-				className: "rounded-xl bg-rose-500/10 border border-rose-500/30 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs",
-				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
-					className: "text-rose-200",
-					children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-						className: "font-semibold",
-						children: "Status Akun: Bukan Admin."
-					}), " Studio 3D tetap dapat diuji langsung. Paket blueprint & aset lengkap tersedia di Katalog Bahan."]
+			!isOwner && !isSignedIn && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "rounded-xl bg-zinc-900/90 border border-zinc-800 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+					className: "text-zinc-300",
+					children: "Studio Game 3D terbuka untuk diuji. Masuk dengan Google untuk membuka Coby & skill tambahan, atau lihat Katalog Skill."
 				}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 					className: "flex items-center gap-2 shrink-0",
 					children: [onViewCatalog && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 						type: "button",
 						onClick: onViewCatalog,
-						className: "px-3 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-100 font-medium",
-						children: "Lihat Katalog"
+						className: "px-3 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 font-medium",
+						children: "Katalog Skill"
 					}), onLoginClick && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 						type: "button",
 						onClick: onLoginClick,
-						className: "px-3 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-100 font-medium",
-						children: "Login Admin"
+						className: `px-3 py-1 rounded-lg font-medium ${accentButtonClass}`,
+						children: "Login Google"
 					})]
 				})]
 			}),
@@ -113086,6 +113730,831 @@ function BackgroundSettingsModal({ open, onClose, settings, theme, onChangeSetti
 		})
 	});
 }
+// src/lib/gmail.ts
+var GMAIL_API_BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
+var GmailApiError = class extends Error {
+	constructor(message, status) {
+		super(message);
+		this.status = status;
+		this.isAuthError = status === 401 || status === 403;
+	}
+};
+function decodeBase64Url(encoded) {
+	if (!encoded) return "";
+	try {
+		const normalized = encoded.replace(/-/g, "+").replace(/_/g, "/");
+		const pad = normalized.length % 4;
+		const padded = pad ? normalized + "=".repeat(4 - pad) : normalized;
+		const binary = atob(padded);
+		const bytes = new Uint8Array(binary.length);
+		for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+		return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+	} catch {
+		return "";
+	}
+}
+function encodeBase64Url(text) {
+	const bytes = new TextEncoder().encode(text);
+	let binary = "";
+	for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+	return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function extractHeader(headers, name) {
+	if (!headers) return "";
+	const target = name.toLowerCase();
+	return headers.find((h) => h.name?.toLowerCase() === target)?.value?.trim() || "";
+}
+function formatGmailDate(rawDate, internalDate) {
+	const ms = internalDate ? Number(internalDate) : Date.parse(rawDate);
+	if (Number.isFinite(ms) && ms > 0) return new Date(ms).toLocaleString("id-ID", {
+		day: "2-digit",
+		month: "short",
+		year: "numeric",
+		hour: "2-digit",
+		minute: "2-digit"
+	});
+	return rawDate || "-";
+}
+function stripHtmlToPlainText(html) {
+	if (typeof DOMParser !== "undefined") return (new DOMParser().parseFromString(html, "text/html").body.textContent ?? "").replace(/\n{3,}/g, "\n\n").trim();
+	return html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+}
+function extractPlainBody(payload) {
+	if (!payload) return "";
+	const findMime = (parts, mime) => {
+		if (!parts) return null;
+		for (const part of parts) {
+			if (part.mimeType === mime && part.body?.data) return decodeBase64Url(part.body.data);
+			if (part.parts) {
+				const nested = findMime(part.parts, mime);
+				if (nested) return nested;
+			}
+		}
+		return null;
+	};
+	if (payload.mimeType === "text/plain" && payload.body?.data) return decodeBase64Url(payload.body.data).trim();
+	const plainPart = findMime(payload.parts, "text/plain");
+	if (plainPart) return plainPart.trim();
+	if (payload.mimeType === "text/html" && payload.body?.data) return stripHtmlToPlainText(decodeBase64Url(payload.body.data));
+	const htmlPart = findMime(payload.parts, "text/html");
+	if (htmlPart) return stripHtmlToPlainText(htmlPart);
+	return "";
+}
+function toSummary(raw) {
+	const headers = raw.payload?.headers;
+	const labelIds = Array.isArray(raw.labelIds) ? raw.labelIds : [];
+	return {
+		id: raw.id,
+		threadId: raw.threadId || raw.id,
+		subject: extractHeader(headers, "Subject") || "(Tanpa Subjek)",
+		from: extractHeader(headers, "From") || "(Pengirim tidak diketahui)",
+		to: extractHeader(headers, "To"),
+		date: formatGmailDate(extractHeader(headers, "Date"), raw.internalDate),
+		snippet: raw.snippet || "",
+		labelIds,
+		unread: labelIds.includes("UNREAD")
+	};
+}
+async function gmailRequest(accessToken, path, init) {
+	const res = await fetch(`${GMAIL_API_BASE}${path}`, {
+		...init,
+		headers: {
+			Authorization: `Bearer ${accessToken}`,
+			...init?.body ? { "Content-Type": "application/json" } : {},
+			...init?.headers ?? {}
+		}
+	});
+	if (!res.ok) {
+		let message = `Gmail mengembalikan status ${res.status}.`;
+		try {
+			const errData = await res.json();
+			if (errData?.error?.message) message = errData.error.message;
+		} catch {}
+		throw new GmailApiError(message, res.status);
+	}
+	if (res.status === 204) return {};
+	return await res.json();
+}
+async function listGmailMessages(accessToken, options) {
+	const params = new URLSearchParams();
+	params.set("maxResults", String(options?.maxResults ?? 15));
+	if (options?.q?.trim()) params.set("q", options.q.trim());
+	if (options?.labelIds && options.labelIds.length > 0) options.labelIds.forEach((label) => params.append("labelIds", label));
+	if (options?.pageToken) params.set("pageToken", options.pageToken);
+	const listData = await gmailRequest(accessToken, `/messages?${params.toString()}`);
+	const refs = listData.messages ?? [];
+	if (refs.length === 0) return {
+		messages: [],
+		nextPageToken: null
+	};
+	const metadataFields = "metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Date";
+	return {
+		messages: (await Promise.all(refs.map((ref) => gmailRequest(accessToken, `/messages/${encodeURIComponent(ref.id)}?format=metadata&${metadataFields}`)))).map(toSummary),
+		nextPageToken: listData.nextPageToken ?? null
+	};
+}
+async function getGmailMessageDetail(accessToken, messageId) {
+	const raw = await gmailRequest(accessToken, `/messages/${encodeURIComponent(messageId)}?format=full`);
+	const summary = toSummary(raw);
+	const bodyText = extractPlainBody(raw.payload) || summary.snippet || "(Email tidak memiliki isi teks)";
+	return {
+		...summary,
+		bodyText
+	};
+}
+async function sendGmailMessage(accessToken, payload) {
+	const sanitizedTo = payload.to.replace(/[\r\n]/g, "").trim();
+	const sanitizedSubject = payload.subject.replace(/[\r\n]/g, "").trim();
+	const encodedSubject = `=?UTF-8?B?${btoa(unescape(encodeURIComponent(sanitizedSubject)))}?=`;
+	const raw = encodeBase64Url([
+		`To: ${sanitizedTo}`,
+		`Subject: ${encodedSubject}`,
+		"MIME-Version: 1.0",
+		"Content-Type: text/plain; charset=\"UTF-8\"",
+		"Content-Transfer-Encoding: 8bit",
+		"",
+		payload.body
+	].join("\r\n"));
+	return gmailRequest(accessToken, "/messages/send", {
+		method: "POST",
+		body: JSON.stringify({
+			raw,
+			...payload.threadId ? { threadId: payload.threadId } : {}
+		})
+	});
+}
+async function trashGmailMessage(accessToken, messageId) {
+	await gmailRequest(accessToken, `/messages/${encodeURIComponent(messageId)}/trash`, { method: "POST" });
+}
+async function deleteGmailMessage(accessToken, messageId) {
+	await gmailRequest(accessToken, `/messages/${encodeURIComponent(messageId)}`, { method: "DELETE" });
+}
+async function markGmailReadStatus(accessToken, messageId, markRead) {
+	await gmailRequest(accessToken, `/messages/${encodeURIComponent(messageId)}/modify`, {
+		method: "POST",
+		body: JSON.stringify(markRead ? { removeLabelIds: ["UNREAD"] } : { addLabelIds: ["UNREAD"] })
+	});
+}
+// src/components/GmailPanel.tsx
+var FOLDER_TABS = [
+	{
+		id: "INBOX",
+		label: "Kotak Masuk"
+	},
+	{
+		id: "SENT",
+		label: "Terkirim"
+	},
+	{
+		id: "TRASH",
+		label: "Sampah"
+	},
+	{
+		id: "ALL",
+		label: "Semua"
+	}
+];
+function GoogleSignInButton({ disabled, loading, onClick, label = "Sign in with Google" }) {
+	return /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+		type: "button",
+		disabled: disabled || loading,
+		onClick,
+		className: "inline-flex items-center justify-center gap-3 px-5 py-2.5 rounded-lg bg-white hover:bg-zinc-100 text-zinc-900 border border-zinc-300 text-sm font-medium shadow-sm transition-colors disabled:opacity-60",
+		children: [/* @__PURE__ */ import_jsx_runtime.jsxs("svg", {
+			xmlns: "http://www.w3.org/2000/svg",
+			viewBox: "0 0 48 48",
+			className: "w-4 h-4 shrink-0",
+			"aria-hidden": "true",
+			children: [
+				/* @__PURE__ */ import_jsx_runtime.jsx("path", {
+					fill: "#EA4335",
+					d: "M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+				}),
+				/* @__PURE__ */ import_jsx_runtime.jsx("path", {
+					fill: "#4285F4",
+					d: "M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+				}),
+				/* @__PURE__ */ import_jsx_runtime.jsx("path", {
+					fill: "#FBBC05",
+					d: "M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+				}),
+				/* @__PURE__ */ import_jsx_runtime.jsx("path", {
+					fill: "#34A853",
+					d: "M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+				})
+			]
+		}), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: loading ? "Menghubungkan ke Google..." : label })]
+	});
+}
+function GmailPanel({ user, authReady, gmailToken, signingIn, accentButtonClass, onConnectGmail, onOpenApkLoginModal, onNotify }) {
+	const apkMode = isApkRuntime();
+	const [folder, setFolder] = import_react.useState("INBOX");
+	const [searchInput, setSearchInput] = import_react.useState("");
+	const [appliedQuery, setAppliedQuery] = import_react.useState("");
+	const [messages, setMessages] = import_react.useState([]);
+	const [nextPageToken, setNextPageToken] = import_react.useState(null);
+	const [loadingList, setLoadingList] = import_react.useState(false);
+	const [loadingMore, setLoadingMore] = import_react.useState(false);
+	const [needsReauth, setNeedsReauth] = import_react.useState(false);
+	const [apiError, setApiError] = import_react.useState(null);
+	const [selectedDetail, setSelectedDetail] = import_react.useState(null);
+	const [loadingDetail, setLoadingDetail] = import_react.useState(false);
+	const [composeOpen, setComposeOpen] = import_react.useState(false);
+	const [composeForm, setComposeForm] = import_react.useState({
+		to: "",
+		subject: "",
+		body: "",
+		threadId: void 0
+	});
+	const [pendingConfirm, setPendingConfirm] = import_react.useState(null);
+	const [mutating, setMutating] = import_react.useState(false);
+	const fetchMessages = import_react.useCallback(async (options) => {
+		if (!gmailToken) return;
+		const append = options?.append ?? false;
+		if (append) setLoadingMore(true);
+		else setLoadingList(true);
+		setApiError(null);
+		setNeedsReauth(false);
+		try {
+			const res = await listGmailMessages(gmailToken, {
+				q: appliedQuery || void 0,
+				labelIds: folder === "ALL" ? void 0 : [folder],
+				maxResults: 15,
+				pageToken: options?.pageToken || void 0
+			});
+			setMessages((prev) => append ? [...prev, ...res.messages] : res.messages);
+			setNextPageToken(res.nextPageToken);
+		} catch (err) {
+			if (err instanceof GmailApiError && err.isAuthError) {
+				setNeedsReauth(true);
+				setApiError("Sesi akses Gmail kedaluwarsa atau belum diberi izin. Silakan sambungkan ulang akun Google Anda.");
+			} else setApiError(err instanceof Error ? err.message : "Gagal memuat daftar email dari Gmail.");
+		} finally {
+			setLoadingList(false);
+			setLoadingMore(false);
+		}
+	}, [
+		gmailToken,
+		appliedQuery,
+		folder
+	]);
+	import_react.useEffect(() => {
+		if (!gmailToken) {
+			setMessages([]);
+			setSelectedDetail(null);
+			setNextPageToken(null);
+			return;
+		}
+		fetchMessages({ append: false });
+	}, [
+		gmailToken,
+		folder,
+		appliedQuery,
+		fetchMessages
+	]);
+	const handleOpenMessage = async (msg) => {
+		if (!gmailToken) return;
+		setLoadingDetail(true);
+		try {
+			const detail = await getGmailMessageDetail(gmailToken, msg.id);
+			setSelectedDetail(detail);
+			if (msg.unread) {
+				await markGmailReadStatus(gmailToken, msg.id, true);
+				setMessages((prev) => prev.map((m) => m.id === msg.id ? {
+					...m,
+					unread: false
+				} : m));
+				setSelectedDetail((prev) => prev ? {
+					...prev,
+					unread: false
+				} : prev);
+			}
+		} catch (err) {
+			if (err instanceof GmailApiError && err.isAuthError) setNeedsReauth(true);
+			onNotify(err instanceof Error ? err.message : "Gagal membuka isi email.", "error");
+		} finally {
+			setLoadingDetail(false);
+		}
+	};
+	const handleToggleUnread = async (msg) => {
+		if (!gmailToken) return;
+		const nextRead = msg.unread;
+		try {
+			await markGmailReadStatus(gmailToken, msg.id, nextRead);
+			setMessages((prev) => prev.map((m) => m.id === msg.id ? {
+				...m,
+				unread: !nextRead
+			} : m));
+			if (selectedDetail?.id === msg.id) setSelectedDetail({
+				...selectedDetail,
+				unread: !nextRead
+			});
+			onNotify(nextRead ? "Ditandai sudah dibaca." : "Ditandai belum dibaca.");
+		} catch (err) {
+			onNotify(err instanceof Error ? err.message : "Gagal mengubah status baca.", "error");
+		}
+	};
+	const handleReply = (detail) => {
+		const emailMatch = detail.from.match(/<([^>]+)>/);
+		const replyTo = emailMatch ? emailMatch[1] : detail.from;
+		const subject = detail.subject.startsWith("Re:") ? detail.subject : `Re: ${detail.subject}`;
+		setComposeForm({
+			to: replyTo,
+			subject,
+			body: `\n\n--- Balasan untuk ${detail.from} (${detail.date}) ---\n${detail.bodyText.slice(0, 600)}`,
+			threadId: detail.threadId
+		});
+		setComposeOpen(true);
+	};
+	const handleComposeSubmit = (e) => {
+		e.preventDefault();
+		if (!composeForm.to.trim() || !composeForm.subject.trim() || !composeForm.body.trim()) {
+			onNotify("Tujuan, subjek, dan isi email wajib diisi.", "error");
+			return;
+		}
+		setPendingConfirm({
+			kind: "send",
+			to: composeForm.to.trim(),
+			subject: composeForm.subject.trim(),
+			body: composeForm.body.trim(),
+			threadId: composeForm.threadId
+		});
+	};
+	const executeConfirmedAction = async () => {
+		if (!pendingConfirm || !gmailToken) return;
+		setMutating(true);
+		try {
+			if (pendingConfirm.kind === "send") {
+				await sendGmailMessage(gmailToken, {
+					to: pendingConfirm.to,
+					subject: pendingConfirm.subject,
+					body: pendingConfirm.body,
+					threadId: pendingConfirm.threadId
+				});
+				setComposeOpen(false);
+				setComposeForm({
+					to: "",
+					subject: "",
+					body: "",
+					threadId: void 0
+				});
+				onNotify(`Email berhasil dikirim ke ${pendingConfirm.to}.`);
+				fetchMessages({ append: false });
+			} else if (pendingConfirm.kind === "trash") {
+				await trashGmailMessage(gmailToken, pendingConfirm.message.id);
+				setMessages((prev) => prev.filter((m) => m.id !== pendingConfirm.message.id));
+				if (selectedDetail?.id === pendingConfirm.message.id) setSelectedDetail(null);
+				onNotify("Email dipindahkan ke Sampah.");
+			} else if (pendingConfirm.kind === "delete") {
+				await deleteGmailMessage(gmailToken, pendingConfirm.message.id);
+				setMessages((prev) => prev.filter((m) => m.id !== pendingConfirm.message.id));
+				if (selectedDetail?.id === pendingConfirm.message.id) setSelectedDetail(null);
+				onNotify("Email dihapus permanen dari Gmail.");
+			}
+			setPendingConfirm(null);
+		} catch (err) {
+			if (err instanceof GmailApiError && err.isAuthError) setNeedsReauth(true);
+			onNotify(err instanceof Error ? err.message : "Operasi Gmail gagal dijalankan.", "error");
+		} finally {
+			setMutating(false);
+		}
+	};
+	const handleSearchSubmit = (e) => {
+		e.preventDefault();
+		setAppliedQuery(searchInput.trim());
+	};
+	const handleConnectClick = () => {
+		if (apkMode) {
+			onOpenApkLoginModal();
+			return;
+		}
+		onConnectGmail();
+	};
+	if (!authReady) return /* @__PURE__ */ import_jsx_runtime.jsxs("section", {
+		className: "max-w-lg mx-auto rounded-2xl bg-[#141416] border border-zinc-800/80 p-8 text-center space-y-4",
+		children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "w-10 h-10 rounded-full border-2 border-zinc-700 border-t-zinc-200 animate-spin mx-auto" }), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+			className: "text-xs text-zinc-400",
+			children: "Memeriksa sesi akun Google & Gmail..."
+		})]
+	});
+	if (!user || !gmailToken || needsReauth) return /* @__PURE__ */ import_jsx_runtime.jsxs("section", {
+		className: "max-w-xl mx-auto rounded-2xl bg-[#141416] border border-zinc-800/80 p-8 md:p-10 text-center space-y-6",
+		children: [
+			/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+				className: "mx-auto w-12 h-12 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center",
+				children: /* @__PURE__ */ import_jsx_runtime.jsx(Mail, { className: "w-5 h-5 text-blue-400" })
+			}),
+			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "space-y-2",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsx("h1", {
+					className: "font-serif text-2xl md:text-3xl text-zinc-50",
+					children: needsReauth ? "Sambungkan Ulang Gmail Anda" : "Hubungkan Akun Gmail"
+				}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+					className: "text-sm text-zinc-400 leading-relaxed max-w-md mx-auto",
+					children: user && !gmailToken ? `Anda masuk sebagai ${user.email}, namun token akses Gmail sesi ini belum aktif. Klik tombol di bawah untuk mengizinkan akses membaca dan mengirim email langsung dari Gmail.` : "Masuk dengan Google untuk membaca kotak masuk Gmail, mencari pesan, mengirim atau membalas email, dan mengelola arsip langsung di Web Aridop."
+				})]
+			}),
+			apiError && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+				className: "rounded-xl bg-rose-500/10 border border-rose-500/30 p-3 text-xs text-rose-200",
+				children: apiError
+			}),
+			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "flex flex-col items-center gap-3",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsx(GoogleSignInButton, {
+					loading: signingIn,
+					onClick: handleConnectClick,
+					label: apkMode ? "Sign in with Google (APK Chrome)" : user ? "Sign in with Google untuk Aktifkan Gmail" : "Sign in with Google"
+				}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+					className: "text-[11px] text-zinc-500",
+					children: "Akses Gmail hanya digunakan saat Anda membuka tab ini dengan izin akun Google Anda."
+				})]
+			})
+		]
+	});
+	return /* @__PURE__ */ import_jsx_runtime.jsxs("section", {
+		className: "space-y-6",
+		children: [
+			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-zinc-800/80 pb-5",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("h1", {
+					className: "font-serif text-3xl md:text-4xl font-medium tracking-tight text-zinc-50",
+					children: "Gmail"
+				}), /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+					className: "text-xs text-zinc-400 mt-1.5",
+					children: ["Terhubung dengan akun ", /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+						className: "text-zinc-200 font-medium",
+						children: user.email
+					})]
+				})] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "flex flex-wrap items-center gap-2 shrink-0",
+					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+						type: "button",
+						disabled: loadingList,
+						onClick: () => void fetchMessages({ append: false }),
+						className: "inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200 transition-colors disabled:opacity-50",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsx(RefreshCw, { className: `w-3.5 h-3.5 ${loadingList ? "animate-spin" : ""}` }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Muat Ulang" })]
+					}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+						type: "button",
+						onClick: () => {
+							setComposeForm({
+								to: "",
+								subject: "",
+								body: "",
+								threadId: void 0
+							});
+							setComposeOpen(true);
+						},
+						className: `inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors ${accentButtonClass}`,
+						children: [/* @__PURE__ */ import_jsx_runtime.jsx(SquarePen, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Tulis Email" })]
+					})]
+				})]
+			}),
+			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "flex flex-col md:flex-row md:items-center justify-between gap-3",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+					className: "flex items-center gap-1.5 overflow-x-auto pb-1",
+					children: FOLDER_TABS.map((tab) => {
+						const active = folder === tab.id;
+						return /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+							type: "button",
+							onClick: () => {
+								setFolder(tab.id);
+								setSelectedDetail(null);
+							},
+							className: `px-3.5 py-1.5 rounded-lg text-xs font-medium border whitespace-nowrap transition-colors ${active ? "bg-zinc-100 text-zinc-950 border-zinc-100" : "bg-[#141416] text-zinc-400 border-zinc-800 hover:text-zinc-100 hover:border-zinc-700"}`,
+							children: tab.label
+						}, tab.id);
+					})
+				}), /* @__PURE__ */ import_jsx_runtime.jsxs("form", {
+					onSubmit: handleSearchSubmit,
+					className: "flex items-center gap-2 w-full md:w-80",
+					children: [
+						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "relative flex-1",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsx(Search, { className: "w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" }), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+								type: "text",
+								value: searchInput,
+								onChange: (e) => setSearchInput(e.target.value),
+								placeholder: "Cari pengirim atau subjek...",
+								className: "w-full pl-8 pr-3 py-2 text-xs rounded-lg bg-[#141416] border border-zinc-800 text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-zinc-500"
+							})]
+						}),
+						/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+							type: "submit",
+							className: "px-3 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-zinc-100 shrink-0",
+							children: "Cari"
+						}),
+						appliedQuery && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+							type: "button",
+							onClick: () => {
+								setSearchInput("");
+								setAppliedQuery("");
+							},
+							className: "p-2 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-zinc-100",
+							"aria-label": "Reset pencarian",
+							children: /* @__PURE__ */ import_jsx_runtime.jsx(X$1, { className: "w-3.5 h-3.5" })
+						})
+					]
+				})]
+			}),
+			apiError && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "rounded-xl bg-rose-500/10 border border-rose-500/30 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-200",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: apiError }), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+					type: "button",
+					onClick: () => void fetchMessages({ append: false }),
+					className: "px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 font-medium",
+					children: "Coba Lagi"
+				})]
+			}),
+			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "grid grid-cols-1 lg:grid-cols-12 gap-6 items-start",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+					className: "lg:col-span-5 rounded-2xl bg-[#141416] border border-zinc-800/80 overflow-hidden",
+					children: loadingList ? /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+						className: "p-4 space-y-3",
+						children: [
+							1,
+							2,
+							3,
+							4,
+							5
+						].map((item) => /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "rounded-xl bg-[#0A0A0B] border border-zinc-800/60 p-3.5 space-y-2 animate-pulse",
+							children: [
+								/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "h-3 w-1/2 bg-zinc-800 rounded" }),
+								/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "h-3.5 w-3/4 bg-zinc-800 rounded" }),
+								/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "h-2.5 w-full bg-zinc-900 rounded" })
+							]
+						}, item))
+					}) : messages.length === 0 ? /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "px-6 py-16 text-center space-y-2",
+						children: [
+							/* @__PURE__ */ import_jsx_runtime.jsx(Inbox, { className: "w-8 h-8 text-zinc-600 mx-auto" }),
+							/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+								className: "text-sm font-medium text-zinc-200",
+								children: "Tidak ada email di folder ini"
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+								className: "text-xs text-zinc-500",
+								children: appliedQuery ? `Tidak ada email yang cocok dengan "${appliedQuery}".` : "Kotak pesan ini kosong pada akun Gmail Anda."
+							})
+						]
+					}) : /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "divide-y divide-zinc-800/80 max-h-[620px] overflow-y-auto",
+						children: [messages.map((msg) => {
+							const selected = selectedDetail?.id === msg.id;
+							return /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+								type: "button",
+								onClick: () => void handleOpenMessage(msg),
+								className: `w-full text-left p-4 transition-colors space-y-1.5 ${selected ? "bg-zinc-800/80" : "hover:bg-zinc-900/70"}`,
+								children: [
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "flex items-center justify-between gap-2",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+											className: `text-xs truncate ${msg.unread ? "font-semibold text-zinc-50" : "font-medium text-zinc-300"}`,
+											children: msg.from
+										}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+											className: "text-[10px] text-zinc-500 shrink-0",
+											children: msg.date
+										})]
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+										className: `text-xs truncate ${msg.unread ? "font-semibold text-blue-300" : "text-zinc-200"}`,
+										children: msg.subject
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+										className: "text-[11px] text-zinc-500 line-clamp-2 leading-relaxed",
+										children: msg.snippet
+									})
+								]
+							}, msg.id);
+						}), nextPageToken && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+							className: "p-3 text-center",
+							children: /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+								type: "button",
+								disabled: loadingMore,
+								onClick: () => void fetchMessages({
+									pageToken: nextPageToken,
+									append: true
+								}),
+								className: "w-full py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 disabled:opacity-60",
+								children: loadingMore ? "Memuat..." : "Muat Email Berikutnya"
+							})
+						})]
+					})
+				}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+					className: "lg:col-span-7 rounded-2xl bg-[#141416] border border-zinc-800/80 p-6 min-h-[380px] flex flex-col",
+					children: loadingDetail ? /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "space-y-4 animate-pulse",
+						children: [
+							/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "h-5 w-2/3 bg-zinc-800 rounded" }),
+							/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "h-3 w-1/3 bg-zinc-800 rounded" }),
+							/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "h-40 w-full bg-zinc-900 rounded-xl" })
+						]
+					}) : !selectedDetail ? /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "flex-1 flex flex-col items-center justify-center text-center space-y-2 py-16",
+						children: [
+							/* @__PURE__ */ import_jsx_runtime.jsx(MailOpen, { className: "w-8 h-8 text-zinc-600" }),
+							/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+								className: "text-sm font-medium text-zinc-200",
+								children: "Pilih email untuk dibaca"
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+								className: "text-xs text-zinc-500 max-w-xs",
+								children: "Ketuk salah satu pesan di daftar sebelah kiri untuk melihat isi lengkap, membalas, atau menghapusnya."
+							})
+						]
+					}) : /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "space-y-5 flex-1 flex flex-col",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "flex flex-wrap items-start justify-between gap-4 border-b border-zinc-800/80 pb-4",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "space-y-1 min-w-0",
+								children: [
+									/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
+										className: "font-serif text-xl font-medium text-zinc-50 break-words",
+										children: selectedDetail.subject
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+										className: "text-xs text-zinc-300 break-all",
+										children: ["Dari: ", /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+											className: "font-medium",
+											children: selectedDetail.from
+										})]
+									}),
+									selectedDetail.to && /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+										className: "text-[11px] text-zinc-500 break-all",
+										children: [
+											"Kepada: ",
+											selectedDetail.to,
+											" · ",
+											selectedDetail.date
+										]
+									})
+								]
+							}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "flex flex-wrap items-center gap-2 shrink-0",
+								children: [
+									/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+										type: "button",
+										onClick: () => handleReply(selectedDetail),
+										className: `inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium ${accentButtonClass}`,
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx(Reply, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Balas" })]
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+										type: "button",
+										onClick: () => void handleToggleUnread(selectedDetail),
+										className: "px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-zinc-200",
+										children: selectedDetail.unread ? "Tandai Dibaca" : "Tandai Belum Dibaca"
+									}),
+									folder === "TRASH" ? /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+										type: "button",
+										onClick: () => setPendingConfirm({
+											kind: "delete",
+											message: selectedDetail
+										}),
+										className: "inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-xs font-medium text-rose-200",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx(Trash2, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Hapus Permanen" })]
+									}) : /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+										type: "button",
+										onClick: () => setPendingConfirm({
+											kind: "trash",
+											message: selectedDetail
+										}),
+										className: "inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-rose-500/20 text-xs font-medium text-zinc-300 hover:text-rose-200",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx(Trash2, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Buang" })]
+									})
+								]
+							})]
+						}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+							className: "flex-1 rounded-xl bg-[#0A0A0B] border border-zinc-800/80 p-4 text-sm text-zinc-200 leading-relaxed whitespace-pre-wrap break-words max-h-[460px] overflow-y-auto",
+							children: selectedDetail.bodyText
+						})]
+					})
+				})]
+			}),
+			composeOpen && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+				className: "fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4",
+				onClick: () => setComposeOpen(false),
+				children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "w-full max-w-lg rounded-2xl bg-[#141416] border border-zinc-800 p-6 space-y-4 shadow-2xl",
+					onClick: (e) => e.stopPropagation(),
+					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "flex items-center justify-between",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
+							className: "text-base font-semibold text-zinc-100",
+							children: composeForm.threadId ? "Balas Email" : "Tulis Email Baru"
+						}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+							type: "button",
+							onClick: () => setComposeOpen(false),
+							className: "p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800",
+							children: /* @__PURE__ */ import_jsx_runtime.jsx(X$1, { className: "w-4 h-4" })
+						})]
+					}), /* @__PURE__ */ import_jsx_runtime.jsxs("form", {
+						onSubmit: handleComposeSubmit,
+						className: "space-y-3.5",
+						children: [
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+								className: "block text-xs font-medium text-zinc-400 mb-1",
+								children: "Kepada (Email)"
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+								type: "email",
+								required: true,
+								value: composeForm.to,
+								onChange: (e) => setComposeForm({
+									...composeForm,
+									to: e.target.value
+								}),
+								placeholder: "penerima@gmail.com",
+								className: "w-full px-3 py-2 text-sm rounded-lg bg-[#0A0A0B] border border-zinc-800 text-zinc-100 focus:outline-none focus:border-zinc-500"
+							})] }),
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+								className: "block text-xs font-medium text-zinc-400 mb-1",
+								children: "Subjek"
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+								type: "text",
+								required: true,
+								value: composeForm.subject,
+								onChange: (e) => setComposeForm({
+									...composeForm,
+									subject: e.target.value
+								}),
+								placeholder: "Judul pesan",
+								className: "w-full px-3 py-2 text-sm rounded-lg bg-[#0A0A0B] border border-zinc-800 text-zinc-100 focus:outline-none focus:border-zinc-500"
+							})] }),
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+								className: "block text-xs font-medium text-zinc-400 mb-1",
+								children: "Pesan"
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("textarea", {
+								rows: 7,
+								required: true,
+								value: composeForm.body,
+								onChange: (e) => setComposeForm({
+									...composeForm,
+									body: e.target.value
+								}),
+								placeholder: "Tulis pesan Anda...",
+								className: "w-full px-3 py-2 text-sm rounded-lg bg-[#0A0A0B] border border-zinc-800 text-zinc-100 focus:outline-none focus:border-zinc-500 leading-relaxed"
+							})] }),
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "flex justify-end gap-2 pt-2",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+									type: "button",
+									onClick: () => setComposeOpen(false),
+									className: "px-4 py-2 rounded-lg text-xs text-zinc-300 hover:bg-zinc-800",
+									children: "Batal"
+								}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+									type: "submit",
+									className: `inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold ${accentButtonClass}`,
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx(Send, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Tinjau & Kirim" })]
+								})]
+							})
+						]
+					})]
+				})
+			}),
+			pendingConfirm && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+				className: "fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4",
+				onClick: () => !mutating && setPendingConfirm(null),
+				children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "w-full max-w-md rounded-2xl bg-[#141416] border border-zinc-700 p-6 space-y-4 shadow-2xl",
+					onClick: (e) => e.stopPropagation(),
+					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "flex items-start gap-3",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+							className: "w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center shrink-0",
+							children: /* @__PURE__ */ import_jsx_runtime.jsx(TriangleAlert, { className: "w-5 h-5 text-amber-400" })
+						}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "space-y-1",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsx("h3", {
+								className: "text-base font-semibold text-zinc-50",
+								children: pendingConfirm.kind === "send" ? "Konfirmasi Pengiriman Email" : pendingConfirm.kind === "delete" ? "Hapus Email Permanen?" : "Pindahkan Email ke Sampah?"
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+								className: "text-xs text-zinc-400 leading-relaxed",
+								children: pendingConfirm.kind === "send" ? `Email dengan subjek "${pendingConfirm.subject}" akan dikirim melalui akun Gmail Anda ke ${pendingConfirm.to}.` : pendingConfirm.kind === "delete" ? `Email "${pendingConfirm.message.subject}" dari ${pendingConfirm.message.from} akan dihapus permanen dan tidak dapat dipulihkan.` : `Email "${pendingConfirm.message.subject}" dari ${pendingConfirm.message.from} akan dipindahkan ke folder Sampah Gmail.`
+							})]
+						})]
+					}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "flex justify-end gap-2 pt-2",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+							type: "button",
+							disabled: mutating,
+							onClick: () => setPendingConfirm(null),
+							className: "px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-zinc-200 disabled:opacity-50",
+							children: "Batal"
+						}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+							type: "button",
+							disabled: mutating,
+							onClick: () => void executeConfirmedAction(),
+							className: `px-4 py-2 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 ${pendingConfirm.kind === "delete" ? "bg-rose-600 hover:bg-rose-500 text-white" : accentButtonClass}`,
+							children: mutating ? "Memproses..." : pendingConfirm.kind === "send" ? "Ya, Kirim Sekarang" : pendingConfirm.kind === "delete" ? "Ya, Hapus Permanen" : "Ya, Pindahkan ke Sampah"
+						})]
+					})]
+				})
+			})
+		]
+	});
+}
 // src/App.tsx
 /**
 * @license
@@ -113113,6 +114582,10 @@ var NAV_ITEMS = [
 		label: "Berkas"
 	},
 	{
+		id: "gmail",
+		label: "Gmail"
+	},
+	{
 		id: "contact",
 		label: "Kontak"
 	}
@@ -113123,17 +114596,36 @@ function App() {
 	const [user, setUser] = import_react.useState(null);
 	const [authReady, setAuthReady] = import_react.useState(false);
 	const [signingIn, setSigningIn] = import_react.useState(false);
+	const [gmailToken, setGmailToken] = import_react.useState(() => getCachedGmailAccessToken());
 	const isOwner = isVerifiedOwner(user);
+	const isVerifiedUser = Boolean(user && user.emailVerified);
+	const [purchasedSkills, setPurchasedSkills] = import_react.useState([]);
+	const [buyingSkillId, setBuyingSkillId] = import_react.useState(null);
+	const [trialCredits, setTrialCredits] = import_react.useState(200);
+	const [fullAccessExpiresAtMs, setFullAccessExpiresAtMs] = import_react.useState(0);
+	const hasFullAccess = isOwner || isVerifiedUser && fullAccessExpiresAtMs > Date.now();
+	const canUseStudio = isVerifiedUser && canAccessAppFeature("studio", isOwner, purchasedSkills, hasFullAccess);
+	const canUseFiles = isVerifiedUser && canAccessAppFeature("files", isOwner, purchasedSkills, hasFullAccess);
+	const canUseGmail = isVerifiedUser && canAccessAppFeature("gmail", isOwner, purchasedSkills, hasFullAccess);
 	const [profile, setProfile] = import_react.useState(() => {
 		const loaded = loadFromStorage(STORAGE_KEYS.profile, DEFAULT_PROFILE);
 		const nextSiteName = !loaded.siteName || loaded.siteName === "PenaKarya" ? "Web Aridop" : loaded.siteName;
 		const nextName = !loaded.name || loaded.name === "Ari Pratama" ? "arie'x_x" : loaded.name;
 		const nextAvatar = !loaded.avatar || loaded.avatar === "/src/assets/images/avatar_writer_1797733230742.jpg" ? "/assets/aistudio/arie_avatar_7ff38d16.jpg" : loaded.avatar;
+		const loadedSocials = loaded.socials;
+		const rawInstagram = loadedSocials?.instagram?.trim();
+		const rawTelegram = loadedSocials?.telegram?.trim();
+		const nextInstagram = !rawInstagram || rawInstagram === "https://instagram.com/dicoding" ? DEFAULT_PROFILE.socials.instagram : rawInstagram;
+		const nextTelegram = !rawTelegram || rawTelegram === "https://t.me/dicoding" ? DEFAULT_PROFILE.socials.telegram : /^https?:\/\//i.test(rawTelegram) ? rawTelegram : `https://${rawTelegram}`;
 		return {
 			...loaded,
 			siteName: nextSiteName,
 			name: nextName,
-			avatar: nextAvatar
+			avatar: nextAvatar,
+			socials: {
+				instagram: nextInstagram,
+				telegram: nextTelegram
+			}
 		};
 	});
 	const [projects, setProjects] = import_react.useState(() => loadFromStorage(STORAGE_KEYS.projects, DEFAULT_PROJECTS));
@@ -113201,7 +114693,30 @@ function App() {
 		return onAuthStateChanged(auth, (currentUser) => {
 			setUser(currentUser);
 			setAuthReady(true);
-			if (isVerifiedOwner(currentUser) && currentUser) ensureOwnerMeta(currentUser).catch(() => {});
+			setGmailToken(currentUser ? getCachedGmailAccessToken() : null);
+			if (!currentUser || !currentUser.emailVerified) {
+				setPurchasedSkills([]);
+				setTrialCredits(200);
+				setFullAccessExpiresAtMs(0);
+				return;
+			}
+			if (isVerifiedOwner(currentUser)) {
+				setPurchasedSkills([]);
+				setTrialCredits(200);
+				setFullAccessExpiresAtMs(0);
+				ensureOwnerMeta(currentUser).catch(() => {});
+			} else (async () => {
+				try {
+					const [entitlement, skills] = await Promise.all([ensureUserAccount(currentUser), listUnlockedSkills(currentUser)]);
+					setTrialCredits(entitlement.credits);
+					setFullAccessExpiresAtMs(entitlement.fullAccessExpiresAtMs);
+					setPurchasedSkills(skills);
+				} catch {
+					setPurchasedSkills([]);
+					setTrialCredits(200);
+					setFullAccessExpiresAtMs(0);
+				}
+			})();
 		});
 	}, []);
 	import_react.useEffect(() => {
@@ -113213,16 +114728,34 @@ function App() {
 		return () => document.removeEventListener("mousedown", handleClickOutside);
 	}, [ownerMenuOpen]);
 	import_react.useEffect(() => {
+		consumeGoogleRedirectResult().then((cred) => {
+			if (!cred) return;
+			const bridge = extractGoogleBridgeCode(cred);
+			if (bridge) setApkBridgeCode(bridge);
+			setGmailToken(getCachedGmailAccessToken());
+			if (isVerifiedOwner(cred.user)) {
+				setLoginModalOpen(false);
+				notify("Berhasil masuk sebagai Admin Web Aridop. Semua fitur & skill gratis!");
+			} else if (cred.user.emailVerified) {
+				setLoginModalOpen(false);
+				notify(`Berhasil masuk sebagai ${cred.user.email ?? "Pengguna"}. Mode Gratis: 200 token tes Python aktif.`);
+			}
+		});
 		const consumeBridgeToken = async (rawToken) => {
 			const cleaned = rawToken.trim();
 			if (!cleaned) return;
 			try {
 				const cred = await signInWithApkBridgeCode(cleaned);
+				setGmailToken(getCachedGmailAccessToken());
 				if (isVerifiedOwner(cred.user)) {
 					setLoginModalOpen(false);
 					setApkAuthOverlayOpen(false);
-					notify("Login APK berhasil! Akses Admin Web Aridop aktif.");
-				} else notify(`Akun ${cred.user.email ?? "ini"} bukan pemilik Web Aridop.`, "error");
+					notify("Login APK berhasil! Akses Admin Web Aridop aktif (semua skill gratis).");
+				} else if (cred.user.emailVerified) {
+					setLoginModalOpen(false);
+					setApkAuthOverlayOpen(false);
+					notify(`Login APK berhasil sebagai ${cred.user.email ?? "Pengguna"}. Mode Gratis: 200 token tes Python aktif.`);
+				} else notify("Email akun Anda belum terverifikasi.", "error");
 			} catch (err) {
 				notify(getAuthErrorMessage(err), "error");
 			}
@@ -113248,25 +114781,105 @@ function App() {
 			const cred = await signInWithGoogle();
 			const bridge = extractGoogleBridgeCode(cred);
 			if (bridge) setApkBridgeCode(bridge);
+			setGmailToken(getCachedGmailAccessToken());
 			if (isVerifiedOwner(cred.user)) {
 				if (!apkAuthOverlayOpen) setLoginModalOpen(false);
-				notify("Berhasil masuk sebagai pemilik Web Aridop. Semua fitur terbuka.");
-			} else notify(`Akun ${cred.user.email} bukan pemilik. Fitur khusus dikunci.`, "error");
+				notify("Berhasil masuk sebagai Admin Web Aridop. Semua fitur & skill terbuka gratis.");
+			} else if (cred.user.emailVerified) {
+				if (!apkAuthOverlayOpen) setLoginModalOpen(false);
+				notify(`Berhasil masuk sebagai ${cred.user.email ?? "Pengguna"}. Mode Gratis: 200 token tes Python aktif.`);
+			} else notify("Verifikasi email akun Anda untuk mengaktifkan akses penuh.", "error");
 		} catch (err) {
-			notify(getAuthErrorMessage(err), "error");
+			if ((err && typeof err === "object" && "code" in err ? String(err.code) : "") === "auth/redirect-pending") notify("Mengalihkan ke login Google...");
+			else notify(getAuthErrorMessage(err), "error");
 		} finally {
 			setSigningIn(false);
+		}
+	};
+	const handleConsumeTrialCredits = async (amount) => {
+		if (isOwner || hasFullAccess) return trialCredits;
+		if (!user || !user.emailVerified) throw new Error("Masuk terlebih dahulu.");
+		const nextCredits = await deductFreeTrialCredits(user, amount);
+		setTrialCredits(nextCredits);
+		return nextCredits;
+	};
+	const handleBuySkill = async (itemId, customPrice) => {
+		const itemLabel = getPurchasableItemLabel(itemId);
+		if (isOwner) {
+			if (itemId !== "files" && itemId !== "gmail") {
+				setTerminalInitialSkill(itemId);
+				setTerminalOpen(true);
+			}
+			notify(`Anda adalah Admin — ${itemLabel} sudah aktif gratis.`);
+			return;
+		}
+		if (!user || !user.emailVerified) {
+			setLoginModalOpen(true);
+			notify("Masuk dengan akun Google terlebih dahulu untuk membeli & membuka item.", "error");
+			return;
+		}
+		if (itemId === "files" || itemId === "gmail" ? hasFullAccess || purchasedSkills.includes(itemId) : hasUnlimitedSkillAccess(itemId, isOwner, purchasedSkills, hasFullAccess)) {
+			if (itemId === "files") handleNavigate("files");
+			else if (itemId === "gmail") handleNavigate("gmail");
+			else {
+				setTerminalInitialSkill(itemId);
+				setTerminalOpen(true);
+			}
+			return;
+		}
+		const defaultPrice = itemId === "files" ? "Rp 100.000" : itemId === "gmail" ? "Rp 125.000" : COBY_SKILL_MAP[itemId]?.price || "Berbayar";
+		const priceLabel = customPrice || defaultPrice;
+		setBuyingSkillId(itemId);
+		try {
+			await unlockSkillForUser(user, itemId, priceLabel);
+			setPurchasedSkills((prev) => prev.includes(itemId) ? prev : [...prev, itemId]);
+			notify(`${itemLabel} (${priceLabel}) berhasil dibeli! Hanya item ini yang dibuka di akun Anda.`);
+			if (itemId === "files") handleNavigate("files");
+			else if (itemId === "gmail") handleNavigate("gmail");
+		} catch (err) {
+			notify(err instanceof Error ? err.message : "Gagal mengaktifkan item ke akun Anda.", "error");
+		} finally {
+			setBuyingSkillId(null);
+		}
+	};
+	const handleActivateFullAccess = async () => {
+		if (isOwner) {
+			notify("Admin Web Aridop sudah memiliki Full Akses gratis tanpa batas.");
+			return;
+		}
+		if (!user || !user.emailVerified) {
+			setLoginModalOpen(true);
+			notify(`Masuk dengan akun Google terlebih dahulu untuk mengaktifkan Full Akses (${FULL_ACCESS_MONTHLY_PRICE}).`, "error");
+			return;
+		}
+		if (hasFullAccess) {
+			notify("Paket Full Akses bulanan Anda saat ini sudah aktif.");
+			return;
+		}
+		setBuyingSkillId("full_access");
+		try {
+			const updated = await activateFullAccessSubscription(user);
+			setFullAccessExpiresAtMs(updated.fullAccessExpiresAtMs);
+			notify(`Full Akses (${FULL_ACCESS_MONTHLY_PRICE}) aktif! Semua 17 skill, token tanpa batas, Studio 3D, Berkas & Gmail terbuka.`);
+		} catch (err) {
+			notify(err instanceof Error ? err.message : "Gagal mengaktifkan Full Akses bulanan.", "error");
+		} finally {
+			setBuyingSkillId(null);
 		}
 	};
 	const handleSignOut = async () => {
 		try {
 			await signOutOwner();
+			setGmailToken(null);
+			setPurchasedSkills([]);
+			setTrialCredits(200);
+			setFullAccessExpiresAtMs(0);
 			setOwnerMenuOpen(false);
 			setLoginModalOpen(false);
 			setEditorOpen(false);
 			setNewProjectOpen(false);
 			setNewBlogOpen(false);
-			notify("Anda sudah keluar dari akun pemilik.");
+			notify("Anda sudah keluar dari akun.");
 		} catch {
 			notify("Gagal keluar akun.", "error");
 		}
@@ -113575,17 +115188,22 @@ function App() {
 									className: "hidden md:flex items-center gap-7 text-sm font-medium text-zinc-400",
 									children: NAV_ITEMS.map((item) => {
 										const active = activeTab === item.id;
+										const lockedFeature = item.id === "studio" && !canUseStudio || item.id === "files" && !canUseFiles || item.id === "gmail" && !canUseGmail;
 										return /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 											type: "button",
 											onClick: () => handleNavigate(item.id),
-											className: `relative py-1 transition-colors whitespace-nowrap shrink-0 hover:text-zinc-100 ${active ? "text-zinc-50" : ""}`,
-											children: [item.label, active && /* @__PURE__ */ import_jsx_runtime.jsx("span", { className: `absolute left-0 right-0 -bottom-[21px] h-[2px] ${accent.underline}` })]
+											className: `relative py-1 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 hover:text-zinc-100 ${active ? "text-zinc-50" : ""}`,
+											children: [
+												lockedFeature && /* @__PURE__ */ import_jsx_runtime.jsx(Lock, { className: "w-3 h-3 text-amber-400/80 shrink-0" }),
+												/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: item.label }),
+												active && /* @__PURE__ */ import_jsx_runtime.jsx("span", { className: `absolute left-0 right-0 -bottom-[21px] h-[2px] ${accent.underline}` })
+											]
 										}, item.id);
 									})
 								}),
 								/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 									className: "flex items-center gap-3 shrink-0",
-									children: [isOwner ? /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									children: [isVerifiedUser && user ? /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 										className: "relative hidden sm:block",
 										ref: ownerMenuRef,
 										children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
@@ -113594,15 +115212,18 @@ function App() {
 											className: "inline-flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-lg bg-[#141416] hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-100 transition-colors whitespace-nowrap shrink-0",
 											children: [
 												/* @__PURE__ */ import_jsx_runtime.jsx("img", {
-													src: profile.avatar,
-													alt: profile.name,
+													src: isOwner ? profile.avatar : user.photoURL || profile.avatar,
+													alt: isOwner ? profile.name : user.displayName || "Pengguna",
 													referrerPolicy: "no-referrer",
 													className: "w-5 h-5 rounded-md object-cover object-center"
 												}),
-												/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: profile.name }),
 												/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-													className: "text-[10px] font-semibold text-emerald-400",
-													children: "Admin"
+													className: "max-w-[120px] truncate",
+													children: isOwner ? profile.name : user.displayName || user.email?.split("@")[0] || "Pengguna"
+												}),
+												/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+													className: `text-[10px] font-semibold ${isOwner || hasFullAccess ? "text-emerald-400" : "text-blue-400"}`,
+													children: isOwner ? "Admin" : hasFullAccess ? "Full" : `${trialCredits}t`
 												})
 											]
 										}), ownerMenuOpen && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -113612,23 +115233,23 @@ function App() {
 													className: "px-4 py-3 border-b border-zinc-800/80 space-y-1",
 													children: [
 														/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
-															className: "inline-flex items-center gap-1.5 text-[10px] font-semibold text-emerald-400",
-															children: [/* @__PURE__ */ import_jsx_runtime.jsx(ShieldCheck, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Role: Admin Pemilik" })]
+															className: `inline-flex items-center gap-1.5 text-[10px] font-semibold ${isOwner || hasFullAccess ? "text-emerald-400" : "text-blue-400"}`,
+															children: [isOwner ? /* @__PURE__ */ import_jsx_runtime.jsx(ShieldCheck, { className: "w-3.5 h-3.5" }) : /* @__PURE__ */ import_jsx_runtime.jsx(UserCheck, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: isOwner ? "Admin (Semua Skill & Fitur Gratis)" : hasFullAccess ? "Full Akses 500k/bulan Aktif" : `Mode Gratis · ${trialCredits}/200 Token` })]
 														}),
 														/* @__PURE__ */ import_jsx_runtime.jsx("p", {
 															className: "text-xs font-semibold text-zinc-100 truncate",
-															children: profile.name
+															children: isOwner ? profile.name : user.displayName || "Member Web Aridop"
 														}),
 														/* @__PURE__ */ import_jsx_runtime.jsx("p", {
 															className: "text-[11px] text-zinc-400 truncate",
-															children: user?.email ?? "ari905771@gmail.com"
+															children: user.email ?? "ari905771@gmail.com"
 														})
 													]
 												}),
 												/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 													className: "p-1.5 space-y-0.5",
 													children: [
-														/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+														isOwner ? /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 															type: "button",
 															onClick: () => {
 																setOwnerMenuOpen(false);
@@ -113636,6 +115257,15 @@ function App() {
 															},
 															className: "w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800 transition-colors",
 															children: "Edit Profil & Tampilan"
+														}) : /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+															type: "button",
+															onClick: handleViewCatalog,
+															className: "w-full text-left px-3 py-2 rounded-lg text-xs text-blue-300 hover:bg-zinc-800 transition-colors",
+															children: [
+																"Beli Item / Full Akses (",
+																purchasedSkills.length,
+																" item)"
+															]
 														}),
 														/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 															type: "button",
@@ -113652,8 +115282,11 @@ function App() {
 																setOwnerMenuOpen(false);
 																handleNavigate("files");
 															},
-															className: "w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800 transition-colors flex items-center gap-2",
-															children: [/* @__PURE__ */ import_jsx_runtime.jsx(Upload, { className: "w-3.5 h-3.5 text-zinc-400" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Upload & Berkas" })]
+															className: "w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800 transition-colors flex items-center justify-between gap-2",
+															children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																className: "inline-flex items-center gap-2",
+																children: [/* @__PURE__ */ import_jsx_runtime.jsx(Upload, { className: "w-3.5 h-3.5 text-zinc-400" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Upload & Berkas" })]
+															}), !canUseFiles && /* @__PURE__ */ import_jsx_runtime.jsx(Lock, { className: "w-3 h-3 text-amber-400 shrink-0" })]
 														}),
 														/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 															type: "button",
@@ -113689,8 +115322,8 @@ function App() {
 									}) : user ? /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 										type: "button",
 										onClick: () => setLoginModalOpen(true),
-										className: "hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-200 transition-colors whitespace-nowrap shrink-0",
-										children: [/* @__PURE__ */ import_jsx_runtime.jsx(ShieldAlert, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Bukan Admin" })]
+										className: "hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 transition-colors whitespace-nowrap shrink-0",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx(Lock, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Verifikasi Email" })]
 									}) : /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 										type: "button",
 										onClick: () => setLoginModalOpen(true),
@@ -113707,12 +115340,15 @@ function App() {
 							]
 						}), mobileMenuOpen && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 							className: "md:hidden border-t border-zinc-800 bg-[#0A0A0B] px-6 py-4 space-y-1",
-							children: [NAV_ITEMS.map((item) => /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-								type: "button",
-								onClick: () => handleNavigate(item.id),
-								className: `block w-full text-left py-2.5 text-sm font-medium transition-colors ${activeTab === item.id ? "text-zinc-50" : "text-zinc-400 hover:text-zinc-100"}`,
-								children: item.label
-							}, item.id)), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							children: [NAV_ITEMS.map((item) => {
+								const lockedFeature = item.id === "studio" && !canUseStudio || item.id === "files" && !canUseFiles || item.id === "gmail" && !canUseGmail;
+								return /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+									type: "button",
+									onClick: () => handleNavigate(item.id),
+									className: `w-full text-left py-2.5 text-sm font-medium inline-flex items-center justify-between transition-colors ${activeTab === item.id ? "text-zinc-50" : "text-zinc-400 hover:text-zinc-100"}`,
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: item.label }), lockedFeature && /* @__PURE__ */ import_jsx_runtime.jsx(Lock, { className: "w-3.5 h-3.5 text-amber-400 shrink-0" })]
+								}, item.id);
+							}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 								className: "pt-3 mt-2 border-t border-zinc-800/80 space-y-2",
 								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 									type: "button",
@@ -113722,12 +115358,12 @@ function App() {
 									},
 									className: "w-full text-left py-2 text-sm text-zinc-300 hover:text-white inline-flex items-center gap-2",
 									children: [/* @__PURE__ */ import_jsx_runtime.jsx(Palette, { className: "w-4 h-4 text-zinc-400" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Tampilan & Bumi 3D" })]
-								}), isOwner ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [
+								}), isVerifiedUser && user ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [
 									/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
-										className: "inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-400",
-										children: [/* @__PURE__ */ import_jsx_runtime.jsx(ShieldCheck, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: ["Admin: ", user?.email ?? "ari905771@gmail.com"] })]
+										className: `inline-flex items-center gap-1.5 text-[11px] font-semibold ${isOwner || hasFullAccess ? "text-emerald-400" : "text-blue-400"}`,
+										children: [isOwner ? /* @__PURE__ */ import_jsx_runtime.jsx(ShieldCheck, { className: "w-3.5 h-3.5" }) : /* @__PURE__ */ import_jsx_runtime.jsx(UserCheck, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: isOwner ? `Admin: ${user.email}` : hasFullAccess ? `Full Akses: ${user.email}` : `Mode Gratis (${trialCredits} Token): ${user.email}` })]
 									}),
-									/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+									isOwner ? /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 										type: "button",
 										onClick: () => {
 											setMobileMenuOpen(false);
@@ -113735,6 +115371,15 @@ function App() {
 										},
 										className: "block w-full text-left py-2 text-sm text-zinc-200 hover:text-white",
 										children: "Edit Profil & Tampilan"
+									}) : /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+										type: "button",
+										onClick: handleViewCatalog,
+										className: "block w-full text-left py-2 text-sm text-blue-300 hover:text-blue-200",
+										children: [
+											"Beli Item / Full Akses (",
+											purchasedSkills.length,
+											" item)"
+										]
 									}),
 									/* @__PURE__ */ import_jsx_runtime.jsx("button", {
 										type: "button",
@@ -113760,8 +115405,8 @@ function App() {
 										setMobileMenuOpen(false);
 										setLoginModalOpen(true);
 									},
-									className: "w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-medium bg-rose-500/15 border border-rose-500/40 text-rose-200",
-									children: [/* @__PURE__ */ import_jsx_runtime.jsx(ShieldAlert, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Status: Bukan Admin" })]
+									className: "w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-medium bg-amber-500/15 border border-amber-500/40 text-amber-200",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx(Lock, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Verifikasi Email Akun" })]
 								}) : /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 									type: "button",
 									onClick: () => {
@@ -113889,111 +115534,230 @@ function App() {
 															className: "inline-flex items-center gap-2 text-xs font-medium",
 															children: isOwner ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(ShieldCheck, { className: "w-3.5 h-3.5 text-emerald-400" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
 																className: "text-emerald-300",
-																children: "Status Akun: Admin Pemilik — Akses Penuh Terbuka"
-															})] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Globe, { className: "w-3.5 h-3.5 text-zinc-400" }), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-																className: "text-zinc-400",
+																children: "Status Akun: Admin — Semua Fitur, Skill & Token Gratis Tanpa Batas"
+															})] }) : isVerifiedUser && hasFullAccess ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(ShieldCheck, { className: "w-3.5 h-3.5 text-emerald-400" }), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																className: "text-emerald-300",
 																children: [
-																	"Status Akun: ",
-																	user ? "Bukan Admin" : "Pengunjung",
-																	" · Akses & Bahan Tersedia di Katalog"
+																	"Full Akses Aktif s/d",
+																	" ",
+																	new Date(fullAccessExpiresAtMs).toLocaleDateString("id-ID", {
+																		day: "2-digit",
+																		month: "short",
+																		year: "numeric"
+																	})
 																]
+															})] }) : isVerifiedUser ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(UserCheck, { className: "w-3.5 h-3.5 text-blue-400" }), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																className: "text-blue-300",
+																children: [
+																	"Mode Gratis (",
+																	trialCredits,
+																	"/",
+																	200,
+																	" Token · ",
+																	90,
+																	"/tanya) — Khusus Tes Skill 1 Python"
+																]
+															})] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(Globe, { className: "w-3.5 h-3.5 text-zinc-400" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																className: "text-zinc-400",
+																children: "Mode Gratis: 200 Token Tes Skill 1 Python (90 Kredit/Tanya) · Admin Gratis Penuh"
 															})] })
 														}),
 														/* @__PURE__ */ import_jsx_runtime.jsxs("h2", {
 															className: "font-serif text-2xl md:text-3xl font-medium text-zinc-50",
-															children: ["Skill Coby di ", profile.siteName]
+															children: ["Skill & Akses di ", profile.siteName]
 														}),
 														/* @__PURE__ */ import_jsx_runtime.jsx("p", {
 															className: "text-sm text-zinc-400 leading-relaxed",
-															children: isOwner ? `Seluruh modul pemrograman, manajemen berkas, Studio Game 3D, dan asisten Coby terbuka penuh untuk akun admin (ari905771@gmail.com).` : "Pengunjung dan akun non-admin dapat memesan paket modul, blueprint Studio 3D, dan bahan pengembangan melalui katalog di bawah ini."
+															children: isOwner ? `Seluruh 17 skill Coby, manajemen berkas, Gmail, dan Studio Game 3D aktif 100% gratis untuk akun Admin (ari905771@gmail.com) tanpa batas token.` : `Pengguna lain mendapat 200 token gratis hanya untuk mencoba Skill 1 (Python) dengan biaya 90 kredit per pertanyaan. Fitur & skill lain terkunci — beli per item untuk membuka item tersebut saja, atau ambil Full Akses Rp 500.000 / bulan.`
 														})
 													]
 												}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 													className: "flex flex-wrap items-center gap-2 shrink-0",
-													children: [isOwner && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+													children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 														type: "button",
 														onClick: () => handleNavigate("studio"),
 														className: "inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-700 transition-colors whitespace-nowrap",
-														children: /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Buka Studio 3D" })
+														children: [!canUseStudio && /* @__PURE__ */ import_jsx_runtime.jsx(Lock, { className: "w-3 h-3 text-amber-400" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Buka Studio 3D" })]
 													}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 														type: "button",
-														onClick: () => setTerminalOpen(true),
+														onClick: () => {
+															setTerminalInitialSkill("python");
+															setTerminalOpen(true);
+														},
 														className: `inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${accent.button}`,
-														children: [isOwner ? /* @__PURE__ */ import_jsx_runtime.jsx(SquareTerminal, { className: "w-3.5 h-3.5" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Lock, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: isOwner ? "Buka Terminal Coby" : "Akses Admin" })]
+														children: [/* @__PURE__ */ import_jsx_runtime.jsx(SquareTerminal, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: isVerifiedUser ? "Tes Python / Buka Coby" : "Login & Tes Python (200 Token)" })]
 													})]
 												})]
 											}),
 											/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-												className: "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-5",
-												children: COBY_SKILLS.filter((s) => s.id !== "general").map((skill) => /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-													type: "button",
-													onClick: () => {
-														setTerminalInitialSkill(skill.id);
-														setTerminalOpen(true);
-													},
-													className: "space-y-1 text-left group",
-													children: [/* @__PURE__ */ import_jsx_runtime.jsx("h3", {
-														className: "text-sm font-semibold text-zinc-100 group-hover:text-white transition-colors",
-														children: skill.label
-													}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
-														className: "text-xs text-zinc-400 leading-relaxed",
-														children: skill.description
-													})]
-												}, skill.id))
+												className: "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4",
+												children: COBY_SKILLS.map((skill, index) => {
+													const unlocked = isSkillUnlockedForUser(skill.id, isOwner, purchasedSkills, hasFullAccess);
+													const unlimited = hasUnlimitedSkillAccess(skill.id, isOwner, purchasedSkills, hasFullAccess);
+													const isTrialPython = !unlimited && skill.id === "python";
+													const statusText = isOwner ? "Gratis (Admin)" : hasFullAccess ? "Full Akses" : unlimited ? "Dibeli · Aktif" : isTrialPython ? `Tes (${trialCredits} Token)` : skill.price ?? "Beli";
+													return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "rounded-xl bg-[#0A0A0B]/70 border border-zinc-800/80 p-4 flex flex-col justify-between gap-3",
+														children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+															className: "space-y-1.5",
+															children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																className: "flex items-center justify-between gap-2",
+																children: [/* @__PURE__ */ import_jsx_runtime.jsxs("h3", {
+																	className: "text-sm font-semibold text-zinc-100 inline-flex items-center gap-1.5",
+																	children: [!unlocked && /* @__PURE__ */ import_jsx_runtime.jsx(Lock, { className: "w-3 h-3 text-amber-400 shrink-0" }), /* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: [
+																		index + 1,
+																		". ",
+																		skill.label
+																	] })]
+																}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																	className: `text-[11px] font-medium shrink-0 ${isOwner || unlimited ? "text-emerald-400" : isTrialPython ? "text-blue-400" : "text-amber-300"}`,
+																	children: buyingSkillId === skill.id ? "Memproses..." : statusText
+																})]
+															}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+																className: "text-xs text-zinc-400 leading-relaxed",
+																children: skill.description
+															})]
+														}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+															className: "flex flex-wrap items-center gap-2 pt-1",
+															children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																type: "button",
+																disabled: buyingSkillId === skill.id,
+																onClick: () => {
+																	if (unlocked) {
+																		setTerminalInitialSkill(skill.id);
+																		setTerminalOpen(true);
+																	} else handleBuySkill(skill.id, skill.price);
+																},
+																className: `px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-colors disabled:opacity-60 ${unlocked ? "bg-zinc-800 hover:bg-zinc-700 text-zinc-100" : accent.button}`,
+																children: unlocked ? isTrialPython ? "Tes di Terminal" : "Buka di Coby" : `Beli (${skill.price ?? "Buka"})`
+															}), isTrialPython && !isOwner && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+																type: "button",
+																disabled: buyingSkillId === "python",
+																onClick: () => void handleBuySkill("python", skill.price),
+																className: "px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-medium text-amber-200 transition-colors disabled:opacity-60",
+																children: [
+																	"Beli Unlimited (",
+																	skill.price,
+																	")"
+																]
+															})]
+														})]
+													}, skill.id);
+												})
 											}),
 											!isOwner && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 												id: "katalog-bahan",
-												className: "pt-6 border-t border-zinc-800/80 space-y-4",
-												children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-													className: "flex flex-col sm:flex-row sm:items-end justify-between gap-2",
-													children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-														className: "space-y-1",
-														children: [/* @__PURE__ */ import_jsx_runtime.jsx("h3", {
-															className: "text-base font-semibold text-zinc-100",
-															children: "Katalog Bahan & Akses (Non-Admin)"
-														}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
-															className: "text-xs text-zinc-400",
-															children: "Seluruh paket modul, source code, dan aset Studio 3D dijual resmi melalui pemesanan langsung ke admin."
-														})]
-													})
-												}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-													className: "grid grid-cols-1 md:grid-cols-2 gap-4",
-													children: STORE_CATALOG.map((item) => /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-														className: "rounded-xl bg-[#0A0A0B]/95 border border-zinc-800/80 p-5 flex flex-col justify-between gap-4",
+												className: "pt-6 border-t border-zinc-800/80 space-y-5",
+												children: [
+													/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "rounded-2xl bg-gradient-to-br from-amber-500/10 via-[#0A0A0B] to-blue-500/10 border border-amber-500/35 p-5 md:p-6 flex flex-col md:flex-row md:items-center justify-between gap-5",
 														children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-															className: "space-y-2.5",
+															className: "space-y-2 max-w-2xl",
 															children: [
-																/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-																	className: "flex items-center justify-between gap-3",
-																	children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
-																		className: "text-[11px] font-medium text-zinc-400",
-																		children: item.category
-																	}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
-																		className: `text-sm font-semibold tabular-nums ${accent.text}`,
-																		children: item.price
-																	})]
+																/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+																	className: "inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-300",
+																	children: [/* @__PURE__ */ import_jsx_runtime.jsx(Sparkles, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "PAKET FULL AKSES BULANAN" })]
 																}),
-																/* @__PURE__ */ import_jsx_runtime.jsx("h4", {
-																	className: "text-base font-semibold text-zinc-50",
-																	children: item.title
+																/* @__PURE__ */ import_jsx_runtime.jsxs("h3", {
+																	className: "font-serif text-2xl text-zinc-50",
+																	children: ["Full Akses Semua Fitur & Skill — ", "Rp 500.000 / bulan"]
 																}),
 																/* @__PURE__ */ import_jsx_runtime.jsx("p", {
-																	className: "text-xs text-zinc-400 leading-relaxed",
-																	children: item.summary
-																}),
-																/* @__PURE__ */ import_jsx_runtime.jsx("ul", {
-																	className: "space-y-1 text-xs text-zinc-400 list-disc list-inside pt-1",
-																	children: item.highlights.map((h) => /* @__PURE__ */ import_jsx_runtime.jsx("li", { children: h }, h))
+																	className: "text-xs text-zinc-300 leading-relaxed",
+																	children: "Membuka seluruh 17 skill Coby tanpa potongan kredit, fitur Upload & Berkas, Studio Game 3D, dan Gmail Workspace selama 30 hari penuh."
 																})
 															]
-														}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-															type: "button",
-															onClick: () => handleOrderCatalogItem(item.title, item.price),
-															className: `self-start inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${accent.button}`,
-															children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Pesan / Tanya Admin" }), /* @__PURE__ */ import_jsx_runtime.jsx(ChevronRight, { className: "w-3.5 h-3.5" })]
+														}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+															className: "flex flex-col sm:flex-row md:flex-col items-stretch sm:items-center md:items-end gap-2 shrink-0",
+															children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																type: "button",
+																disabled: buyingSkillId === "full_access" || hasFullAccess,
+																onClick: () => void handleActivateFullAccess(),
+																className: `inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold transition-colors disabled:opacity-70 ${hasFullAccess ? "bg-emerald-500/20 border border-emerald-500/40 text-emerald-200" : "bg-amber-500 hover:bg-amber-400 text-zinc-950"}`,
+																children: /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: hasFullAccess ? "Full Akses Aktif" : buyingSkillId === "full_access" ? "Mengaktifkan..." : `Aktifkan Full Akses (Rp 500.000 / bulan)` })
+															}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																type: "button",
+																onClick: () => handleOrderCatalogItem("Paket Full Akses Bulanan", "Rp 500.000 / bulan"),
+																className: "text-[11px] text-zinc-400 hover:text-zinc-200 underline underline-offset-4 text-center",
+																children: "Konfirmasi Pembayaran ke Admin"
+															})]
 														})]
-													}, item.id))
-												})]
+													}),
+													/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+														className: "flex flex-col sm:flex-row sm:items-end justify-between gap-2",
+														children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+															className: "space-y-1",
+															children: [/* @__PURE__ */ import_jsx_runtime.jsx("h3", {
+																className: "text-base font-semibold text-zinc-100",
+																children: "Beli Item Satuan (Hanya Item Dibeli yang Terbuka)"
+															}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+																className: "text-xs text-zinc-400",
+																children: "Admin gratis seluruh akses. Pengguna lain yang membeli item satuan hanya membuka fitur atau skill yang dibeli tersebut."
+															})]
+														})
+													}),
+													/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+														className: "grid grid-cols-1 md:grid-cols-2 gap-4",
+														children: STORE_CATALOG.map((item) => {
+															const targetId = item.skillId;
+															const alreadyUnlocked = targetId ? targetId === "files" || targetId === "gmail" ? hasFullAccess || purchasedSkills.includes(targetId) : hasUnlimitedSkillAccess(targetId, isOwner, purchasedSkills, hasFullAccess) : false;
+															return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																className: "rounded-xl bg-[#0A0A0B]/95 border border-zinc-800/80 p-5 flex flex-col justify-between gap-4",
+																children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																	className: "space-y-2.5",
+																	children: [
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex items-center justify-between gap-3",
+																			children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+																				className: "text-[11px] font-medium text-zinc-400",
+																				children: item.category
+																			}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+																				className: `text-sm font-semibold tabular-nums ${accent.text}`,
+																				children: alreadyUnlocked ? "Sudah Aktif" : item.price
+																			})]
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsx("h4", {
+																			className: "text-base font-semibold text-zinc-50",
+																			children: item.title
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+																			className: "text-xs text-zinc-400 leading-relaxed",
+																			children: item.summary
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsx("ul", {
+																			className: "space-y-1 text-xs text-zinc-400 list-disc list-inside pt-1",
+																			children: item.highlights.map((h) => /* @__PURE__ */ import_jsx_runtime.jsx("li", { children: h }, h))
+																		})
+																	]
+																}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																	className: "flex flex-wrap items-center gap-2",
+																	children: [targetId && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+																		type: "button",
+																		disabled: buyingSkillId === targetId,
+																		onClick: () => {
+																			if (alreadyUnlocked) {
+																				if (targetId === "files") handleNavigate("files");
+																				else if (targetId === "gmail") handleNavigate("gmail");
+																				else if (targetId === "gamedev") handleNavigate("studio");
+																				else {
+																					setTerminalInitialSkill(targetId);
+																					setTerminalOpen(true);
+																				}
+																			} else handleBuySkill(targetId, item.price);
+																		},
+																		className: `inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors disabled:opacity-60 ${accent.button}`,
+																		children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: alreadyUnlocked ? "Buka Item" : buyingSkillId === targetId ? "Mengaktifkan..." : "Beli & Buka Item Ini" }), /* @__PURE__ */ import_jsx_runtime.jsx(ChevronRight, { className: "w-3.5 h-3.5" })]
+																	}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																		type: "button",
+																		onClick: () => handleOrderCatalogItem(item.title, item.price),
+																		className: "inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 transition-colors",
+																		children: /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Tanya Admin" })
+																	})]
+																})]
+															}, item.id);
+														})
+													})
+												]
 											})
 										]
 									}),
@@ -114268,7 +116032,7 @@ function App() {
 									}, blog.id))
 								})]
 							}),
-							activeTab === "files" && (isOwner ? /* @__PURE__ */ import_jsx_runtime.jsx(FileVault, {
+							activeTab === "files" && (canUseFiles ? /* @__PURE__ */ import_jsx_runtime.jsx(FileVault, {
 								files,
 								cvFileId: profile.cvFileId,
 								theme,
@@ -114282,46 +116046,172 @@ function App() {
 								children: [
 									/* @__PURE__ */ import_jsx_runtime.jsx("div", {
 										className: "mx-auto w-12 h-12 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center",
-										children: /* @__PURE__ */ import_jsx_runtime.jsx(Lock, { className: `w-5 h-5 ${user ? "text-rose-400" : "text-zinc-200"}` })
+										children: /* @__PURE__ */ import_jsx_runtime.jsx(Lock, { className: "w-5 h-5 text-amber-400" })
 									}),
 									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 										className: "space-y-2",
 										children: [/* @__PURE__ */ import_jsx_runtime.jsx("h1", {
 											className: "font-serif text-2xl text-zinc-50",
-											children: user ? "Akses Berkas Ditolak" : "Unggah & Berkas Khusus Pemilik"
+											children: !user ? "Masuk untuk Mengakses Berkas" : !user.emailVerified ? "Verifikasi Email Akun Anda" : "Fitur Upload & Berkas Terkunci"
 										}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
 											className: "text-xs text-zinc-400 leading-relaxed",
-											children: user ? `Akun ${user.email} terdeteksi sebagai Bukan Admin. Fitur kelola berkas hanya untuk admin (ari905771@gmail.com), atau pesan paket bahan melalui katalog.` : `Fitur unggah berkas, pengelolaan CV, dan arsip penuh khusus untuk admin (ari905771@gmail.com). Pengunjung dapat melihat bahan yang dijual di Katalog Bahan.`
+											children: !user || !user.emailVerified ? "Mode gratis memberi 200 token hanya untuk tes Skill 1 Python (90 kredit/tanya). Fitur Berkas terkunci kecuali membeli item ini atau Full Akses." : "Mode gratis tidak memberi hak mencoba Upload & Berkas. Beli item Berkas untuk membuka fitur ini saja, atau aktifkan Full Akses bulanan."
 										})]
 									}),
 									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 										className: "flex flex-wrap items-center justify-center gap-2",
-										children: [user ? /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-											type: "button",
-											onClick: () => void handleSignOut(),
-											className: "px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-zinc-100",
-											children: "Keluar & Ganti Akun"
-										}) : /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+										children: [!isVerifiedUser ? /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 											type: "button",
 											onClick: () => setLoginModalOpen(true),
 											className: `px-5 py-2.5 rounded-lg text-xs font-semibold transition-colors ${accent.button}`,
-											children: "Login Admin"
-										}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+											children: user ? "Cek Status Akun" : "Login Google"
+										}) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+											type: "button",
+											disabled: buyingSkillId === "files",
+											onClick: () => void handleBuySkill("files", "Rp 100.000"),
+											className: `px-4 py-2.5 rounded-lg text-xs font-semibold transition-colors disabled:opacity-60 ${accent.button}`,
+											children: buyingSkillId === "files" ? "Mengaktifkan..." : "Beli Item Berkas (Rp 100.000)"
+										}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+											type: "button",
+											disabled: buyingSkillId === "full_access",
+											onClick: () => void handleActivateFullAccess(),
+											className: "px-4 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-zinc-950 transition-colors disabled:opacity-60",
+											children: [
+												"Full Akses (",
+												"Rp 500.000 / bulan",
+												")"
+											]
+										})] }), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 											type: "button",
 											onClick: handleViewCatalog,
 											className: "px-4 py-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200",
-											children: "Lihat Katalog Bahan"
+											children: "Lihat Katalog"
 										})]
 									})
 								]
 							})),
-							activeTab === "studio" && /* @__PURE__ */ import_jsx_runtime.jsx(GameStudio3D, {
+							activeTab === "studio" && (canUseStudio ? /* @__PURE__ */ import_jsx_runtime.jsx(GameStudio3D, {
 								accentButtonClass: accent.button,
 								isOwner,
+								isSignedIn: isVerifiedUser,
 								onViewCatalog: handleViewCatalog,
 								onLoginClick: () => setLoginModalOpen(true),
 								onNotify: notify
-							}),
+							}) : /* @__PURE__ */ import_jsx_runtime.jsxs("section", {
+								className: "max-w-lg mx-auto rounded-2xl bg-[#141416] border border-zinc-800/80 p-8 md:p-10 text-center space-y-5",
+								children: [
+									/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "mx-auto w-12 h-12 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center",
+										children: /* @__PURE__ */ import_jsx_runtime.jsx(Lock, { className: "w-5 h-5 text-amber-400" })
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "space-y-2",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx("h1", {
+											className: "font-serif text-2xl text-zinc-50",
+											children: !user ? "Masuk untuk Studio Game 3D" : !user.emailVerified ? "Verifikasi Email Akun Anda" : "Studio Game 3D Terkunci"
+										}), /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+											className: "text-xs text-zinc-400 leading-relaxed",
+											children: [
+												"Mode gratis memberi 200 token hanya untuk tes Skill 1 Python (90 kredit/tanya). Studio Game 3D terkunci untuk pengguna lain kecuali membeli Paket Studio 3D atau Full Akses (",
+												"Rp 500.000 / bulan",
+												")."
+											]
+										})]
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "flex flex-wrap items-center justify-center gap-2",
+										children: [!isVerifiedUser ? /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+											type: "button",
+											onClick: () => setLoginModalOpen(true),
+											className: `px-5 py-2.5 rounded-lg text-xs font-semibold transition-colors ${accent.button}`,
+											children: user ? "Cek Status Akun" : "Login Google"
+										}) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+											type: "button",
+											disabled: buyingSkillId === "gamedev",
+											onClick: () => void handleBuySkill("gamedev", "Rp 250.000"),
+											className: `px-4 py-2.5 rounded-lg text-xs font-semibold transition-colors disabled:opacity-60 ${accent.button}`,
+											children: buyingSkillId === "gamedev" ? "Mengaktifkan..." : "Beli Studio 3D (Rp 250.000)"
+										}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+											type: "button",
+											disabled: buyingSkillId === "full_access",
+											onClick: () => void handleActivateFullAccess(),
+											className: "px-4 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-zinc-950 transition-colors disabled:opacity-60",
+											children: [
+												"Full Akses (",
+												"Rp 500.000 / bulan",
+												")"
+											]
+										})] }), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+											type: "button",
+											onClick: handleViewCatalog,
+											className: "px-4 py-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200",
+											children: "Lihat Katalog"
+										})]
+									})
+								]
+							})),
+							activeTab === "gmail" && (canUseGmail ? /* @__PURE__ */ import_jsx_runtime.jsx(GmailPanel, {
+								user,
+								authReady,
+								gmailToken,
+								signingIn,
+								accentButtonClass: accent.button,
+								onConnectGmail: handleSignIn,
+								onOpenApkLoginModal: () => setLoginModalOpen(true),
+								onNotify: notify
+							}) : /* @__PURE__ */ import_jsx_runtime.jsxs("section", {
+								className: "max-w-lg mx-auto rounded-2xl bg-[#141416] border border-zinc-800/80 p-8 md:p-10 text-center space-y-5",
+								children: [
+									/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "mx-auto w-12 h-12 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center",
+										children: /* @__PURE__ */ import_jsx_runtime.jsx(Lock, { className: "w-5 h-5 text-amber-400" })
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "space-y-2",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx("h1", {
+											className: "font-serif text-2xl text-zinc-50",
+											children: !user ? "Masuk untuk Integrasi Gmail" : !user.emailVerified ? "Verifikasi Email Akun Anda" : "Fitur Gmail Workspace Terkunci"
+										}), /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+											className: "text-xs text-zinc-400 leading-relaxed",
+											children: [
+												"Mode gratis memberi 200 token hanya untuk tes Skill 1 Python (90 kredit/tanya). Fitur Gmail Workspace terkunci kecuali membeli item Gmail atau Full Akses (",
+												"Rp 500.000 / bulan",
+												")."
+											]
+										})]
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "flex flex-wrap items-center justify-center gap-2",
+										children: [!isVerifiedUser ? /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+											type: "button",
+											onClick: () => setLoginModalOpen(true),
+											className: `px-5 py-2.5 rounded-lg text-xs font-semibold transition-colors ${accent.button}`,
+											children: user ? "Cek Status Akun" : "Login Google"
+										}) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+											type: "button",
+											disabled: buyingSkillId === "gmail",
+											onClick: () => void handleBuySkill("gmail", "Rp 125.000"),
+											className: `px-4 py-2.5 rounded-lg text-xs font-semibold transition-colors disabled:opacity-60 ${accent.button}`,
+											children: buyingSkillId === "gmail" ? "Mengaktifkan..." : "Beli Item Gmail (Rp 125.000)"
+										}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+											type: "button",
+											disabled: buyingSkillId === "full_access",
+											onClick: () => void handleActivateFullAccess(),
+											className: "px-4 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-zinc-950 transition-colors disabled:opacity-60",
+											children: [
+												"Full Akses (",
+												"Rp 500.000 / bulan",
+												")"
+											]
+										})] }), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+											type: "button",
+											onClick: handleViewCatalog,
+											className: "px-4 py-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200",
+											children: "Lihat Katalog"
+										})]
+									})
+								]
+							})),
 							activeTab === "contact" && /* @__PURE__ */ import_jsx_runtime.jsxs("section", {
 								className: "grid grid-cols-1 lg:grid-cols-12 gap-12 items-start",
 								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -114441,36 +116331,19 @@ function App() {
 							className: "max-w-6xl mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-6",
 							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 								className: "flex flex-wrap items-center justify-center sm:justify-start gap-6 text-xs text-zinc-400",
-								children: [
-									/* @__PURE__ */ import_jsx_runtime.jsxs("a", {
-										href: profile.socials.instagram,
-										target: "_blank",
-										rel: "noreferrer",
-										className: "inline-flex items-center gap-2 hover:text-zinc-100 transition-colors",
-										children: [/* @__PURE__ */ import_jsx_runtime.jsx(Instagram, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Instagram" })]
-									}),
-									/* @__PURE__ */ import_jsx_runtime.jsxs("a", {
-										href: profile.socials.facebook,
-										target: "_blank",
-										rel: "noreferrer",
-										className: "inline-flex items-center gap-2 hover:text-zinc-100 transition-colors",
-										children: [/* @__PURE__ */ import_jsx_runtime.jsx(Facebook, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Facebook" })]
-									}),
-									/* @__PURE__ */ import_jsx_runtime.jsxs("a", {
-										href: profile.socials.twitter,
-										target: "_blank",
-										rel: "noreferrer",
-										className: "inline-flex items-center gap-2 hover:text-zinc-100 transition-colors",
-										children: [/* @__PURE__ */ import_jsx_runtime.jsx(Twitter, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Twitter" })]
-									}),
-									/* @__PURE__ */ import_jsx_runtime.jsxs("a", {
-										href: profile.socials.telegram,
-										target: "_blank",
-										rel: "noreferrer",
-										className: "inline-flex items-center gap-2 hover:text-zinc-100 transition-colors",
-										children: [/* @__PURE__ */ import_jsx_runtime.jsx(Send, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Telegram" })]
-									})
-								]
+								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("a", {
+									href: /^https?:\/\//i.test(profile.socials.instagram) ? profile.socials.instagram : `https://${profile.socials.instagram}`,
+									target: "_blank",
+									rel: "noreferrer",
+									className: "inline-flex items-center gap-2 hover:text-zinc-100 transition-colors",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx(Instagram, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Instagram" })]
+								}), /* @__PURE__ */ import_jsx_runtime.jsxs("a", {
+									href: /^https?:\/\//i.test(profile.socials.telegram) ? profile.socials.telegram : `https://${profile.socials.telegram}`,
+									target: "_blank",
+									rel: "noreferrer",
+									className: "inline-flex items-center gap-2 hover:text-zinc-100 transition-colors",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx(Send, { className: "w-4 h-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Telegram" })]
+								})]
 							}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 								className: "flex flex-wrap items-center gap-3 text-xs text-zinc-500",
 								children: [
@@ -114819,6 +116692,20 @@ function App() {
 				user,
 				authReady,
 				isOwner,
+				purchasedSkills,
+				hasFullAccess,
+				trialCredits,
+				onConsumeTrialCredits: handleConsumeTrialCredits,
+				onBuySkill: (skillId, priceLabel) => {
+					handleBuySkill(skillId, priceLabel);
+				},
+				onActivateFullAccess: () => {
+					handleActivateFullAccess();
+				},
+				onOpenCatalog: () => {
+					setTerminalOpen(false);
+					handleViewCatalog();
+				},
 				onSignIn: handleSignIn,
 				onSignOut: handleSignOut,
 				profile,
@@ -114848,12 +116735,12 @@ function App() {
 									alt: profile.name,
 									referrerPolicy: "no-referrer",
 									className: "w-11 h-11 rounded-xl object-cover object-center border border-zinc-800"
-								}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
+								}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsxs("h2", {
 									className: "font-serif text-xl text-zinc-50 leading-tight",
-									children: "Login Khusus Pemilik"
+									children: ["Masuk ke ", profile.siteName]
 								}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
 									className: "text-xs text-zinc-400 mt-0.5",
-									children: profile.siteName
+									children: "Semua Pengguna Google & Admin"
 								})] })]
 							}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 								type: "button",
@@ -114866,11 +116753,20 @@ function App() {
 						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 							className: "rounded-xl bg-[#0A0A0B] border border-zinc-800/80 p-3.5 space-y-1",
 							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
-								className: "inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-400",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsx(ShieldCheck, { className: "w-3.5 h-3.5 text-emerald-400" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Akses pemilik terverifikasi" })]
-							}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
-								className: "text-xs font-mono text-zinc-200 break-all",
-								children: "ari905771@gmail.com"
+								className: "inline-flex items-center gap-1.5 text-[11px] font-medium text-blue-300",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx(ShieldCheck, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Mode Gratis: 200 token tes Python (90 kredit/tanya)" })]
+							}), /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+								className: "text-[11px] text-zinc-400 leading-relaxed",
+								children: [
+									"Fitur lain terkunci (buka satuan atau Full Akses ",
+									"Rp 500.000 / bulan",
+									"). Admin (",
+									/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+										className: "font-mono text-zinc-200",
+										children: "ari905771@gmail.com"
+									}),
+									") gratis penuh tanpa batas."
+								]
 							})]
 						}),
 						/* @__PURE__ */ import_jsx_runtime.jsx(OwnerLoginForm, {
@@ -114885,7 +116781,10 @@ function App() {
 							onEmailSuccess: (signedUser) => {
 								if (isVerifiedOwner(signedUser)) {
 									setLoginModalOpen(false);
-									notify("Berhasil masuk sebagai Admin Web Aridop. Semua fitur terbuka.");
+									notify("Berhasil masuk sebagai Admin Web Aridop. Semua fitur & skill gratis.");
+								} else if (signedUser.emailVerified) {
+									setLoginModalOpen(false);
+									notify(`Berhasil masuk sebagai ${signedUser.email ?? "Pengguna"}. Mode Gratis: 200 token tes Python aktif.`);
 								}
 							},
 							onNotify: notify
@@ -114915,7 +116814,7 @@ function App() {
 							children: "Hubungkan Login Google ke APK"
 						}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
 							className: "text-xs text-zinc-400 mt-1 leading-relaxed",
-							children: "Masuk dengan Google di browser ini agar aman dari blokir WebView APK, lalu kirim atau salin kodenya ke aplikasi Android."
+							children: "Masuk dengan akun Google apa saja (Pengguna atau Admin) di browser ini, lalu ketuk Buka Kembali di APK atau salin kodenya."
 						})] }), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 							type: "button",
 							onClick: () => setApkAuthOverlayOpen(false),
@@ -114934,12 +116833,12 @@ function App() {
 						}), /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
 							className: "text-[11px] text-zinc-500 leading-relaxed",
 							children: [
-								"Gunakan akun pemilik ",
+								"Berlaku untuk semua akun Google. Akun ",
 								/* @__PURE__ */ import_jsx_runtime.jsx("span", {
 									className: "font-mono text-zinc-300",
 									children: "ari905771@gmail.com"
 								}),
-								" untuk membuka akses penuh di APK."
+								" otomatis mendapat akses Admin penuh gratis."
 							]
 						})]
 					}) : /* @__PURE__ */ import_jsx_runtime.jsxs("div", {

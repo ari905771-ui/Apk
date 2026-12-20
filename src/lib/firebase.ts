@@ -5,11 +5,13 @@ import {
   UserCredential,
   browserLocalPersistence,
   getAuth,
+  getRedirectResult,
   sendEmailVerification,
   setPersistence,
   signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
 } from 'firebase/auth';
 import {
@@ -36,22 +38,60 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { CobySkillId } from '../data/cobySkills';
+import {
+  CobySkillId,
+  FREE_TRIAL_COST_PER_QUESTION,
+  FREE_TRIAL_INITIAL_CREDITS,
+  FULL_ACCESS_DURATION_DAYS,
+  PurchasableItemId,
+} from '../data/cobySkills';
 import { getHostedWebAppUrl, isApkRuntime } from './api';
 
 export const OWNER_EMAIL = 'ari905771@gmail.com';
 export const SNIPPET_PAGE_SIZE = 10;
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const firestoreDatabaseId =
+  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
+  'ai-studio-personalportfoli-c454aee8-4883-455e-b59d-1436d2c56b16';
+export const db = getFirestore(app, firestoreDatabaseId);
 export const auth = getAuth(app);
 
 void setPersistence(auth, browserLocalPersistence).catch(() => {
   // WebView fallback keeps default memory/indexedDB persistence
 });
 
+export const SCOPES = [
+  'https://mail.google.com/',
+  'https://www.googleapis.com/auth/gmail.addons.current.action.compose',
+  'https://www.googleapis.com/auth/gmail.addons.current.message.action',
+  'https://www.googleapis.com/auth/gmail.addons.current.message.metadata',
+  'https://www.googleapis.com/auth/gmail.addons.current.message.readonly',
+  'https://www.googleapis.com/auth/gmail.compose',
+  'https://www.googleapis.com/auth/gmail.insert',
+  'https://www.googleapis.com/auth/gmail.labels',
+  'https://www.googleapis.com/auth/gmail.metadata',
+  'https://www.googleapis.com/auth/gmail.modify',
+  'https://www.googleapis.com/auth/gmail.readonly',
+  'https://www.googleapis.com/auth/gmail.send',
+  'https://www.googleapis.com/auth/gmail.settings.basic',
+  'https://www.googleapis.com/auth/gmail.settings.sharing',
+] as const;
+
 const googleProvider = new GoogleAuthProvider();
+SCOPES.forEach((scope) => googleProvider.addScope(scope));
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Strict in-memory cache for Gmail OAuth access token (never localStorage/sessionStorage)
+let cachedGmailAccessToken: string | null = null;
+
+export function getCachedGmailAccessToken(): string | null {
+  return cachedGmailAccessToken;
+}
+
+export function clearCachedGmailAccessToken(): void {
+  cachedGmailAccessToken = null;
+}
 
 // Avoid repeated getDoc(owners/{uid}) calls within the same session
 const initializedOwnerUids = new Set<string>();
@@ -147,6 +187,9 @@ export function encodeApkAuthBridgeCode(
 
 export function extractGoogleBridgeCode(cred: UserCredential): string | null {
   const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
+  if (oauthCred?.accessToken) {
+    cachedGmailAccessToken = oauthCred.accessToken;
+  }
   return encodeApkAuthBridgeCode(oauthCred?.idToken, oauthCred?.accessToken);
 }
 
@@ -196,12 +239,34 @@ export async function signInWithApkBridgeCode(rawInput: string): Promise<UserCre
     throw new Error('Token Google tidak ditemukan di dalam kode login.');
   }
 
+  if (accessToken) {
+    cachedGmailAccessToken = accessToken;
+  }
   const credential = GoogleAuthProvider.credential(idToken, accessToken);
   return signInWithCredential(auth, credential);
 }
 
+export function getApkAuthBridgeUrl(): string {
+  return `${getHostedWebAppUrl()}/?apk_auth=1`;
+}
+
 export function openApkAuthBridgeInBrowser(): void {
-  const bridgeUrl = `${getHostedWebAppUrl()}/?apk_auth=1`;
+  const bridgeUrl = getApkAuthBridgeUrl();
+  const bridge = (
+    window as unknown as {
+      AndroidBridge?: { openExternalBrowser?: (url: string) => void };
+    }
+  ).AndroidBridge;
+
+  if (bridge?.openExternalBrowser) {
+    try {
+      bridge.openExternalBrowser(bridgeUrl);
+      return;
+    } catch {
+      // Fallback below
+    }
+  }
+
   const a = document.createElement('a');
   a.href = bridgeUrl;
   a.target = '_blank';
@@ -211,15 +276,56 @@ export function openApkAuthBridgeInBrowser(): void {
   document.body.removeChild(a);
 }
 
+export async function consumeGoogleRedirectResult(): Promise<UserCredential | null> {
+  if (isApkRuntime()) return null;
+  try {
+    const result = await getRedirectResult(auth);
+    if (result) {
+      const oauthCred = GoogleAuthProvider.credentialFromResult(result);
+      if (oauthCred?.accessToken) {
+        cachedGmailAccessToken = oauthCred.accessToken;
+      }
+    }
+    return result;
+  } catch {
+    return null;
+  }
+}
+
 export async function signInWithGoogle() {
   if (isApkRuntime()) {
     const err = new Error(
-      'Login Google di APK menggunakan Browser Web Aridop agar bebas error redirect.'
+      'Login Google di APK menggunakan Browser Chrome Web Aridop agar aman dari error redirect.'
     ) as Error & { code: string };
     err.code = 'auth/apk-bridge-required';
     throw err;
   }
-  return signInWithPopup(auth, googleProvider);
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    const oauthCred = GoogleAuthProvider.credentialFromResult(result);
+    if (oauthCred?.accessToken) {
+      cachedGmailAccessToken = oauthCred.accessToken;
+    }
+    return result;
+  } catch (err) {
+    const code =
+      err && typeof err === 'object' && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : '';
+    const isTopWindow = typeof window !== 'undefined' && window.self === window.top;
+    const shouldRedirect =
+      isTopWindow &&
+      (code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        code === 'auth/cancelled-popup-request');
+    if (shouldRedirect) {
+      await signInWithRedirect(auth, googleProvider);
+      const pendingErr = new Error('Mengalihkan ke login Google...') as Error & { code: string };
+      pendingErr.code = 'auth/redirect-pending';
+      throw pendingErr;
+    }
+    throw err;
+  }
 }
 
 export async function signInWithEmailPassword(email: string, password: string) {
@@ -238,8 +344,10 @@ export function getAuthErrorMessage(error: unknown): string {
   const rawMessage = error instanceof Error ? error.message : String(error ?? '');
 
   switch (code) {
+    case 'auth/redirect-pending':
+      return 'Mengalihkan ke halaman login Google...';
     case 'auth/apk-bridge-required':
-      return 'Di dalam APK Android, gunakan "Masuk Google via Browser (APK)" atau Email & Sandi agar tidak terkena error "The requested action is invalid."';
+      return 'Di dalam APK Android, gunakan "Masuk Google via Browser (APK)" agar login Google berjalan mulus untuk semua akun.';
     case 'auth/unauthorized-domain':
     case 'auth/operation-not-supported-in-this-environment':
       return 'Domain WebView APK tidak diizinkan untuk popup Google. Gunakan tombol "Masuk Google via Browser (APK)" atau login Email & Sandi.';
@@ -273,6 +381,7 @@ export function getAuthErrorMessage(error: unknown): string {
 }
 
 export async function signOutOwner() {
+  cachedGmailAccessToken = null;
   initializedOwnerUids.clear();
   return signOut(auth);
 }
@@ -468,5 +577,168 @@ export async function deleteCobySnippet(user: User, snippetId: string): Promise<
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export interface UserEntitlementState {
+  credits: number;
+  fullAccessExpiresAtMs: number;
+  fullAccessActive: boolean;
+  fullAccessOrderRef: string;
+}
+
+const DEFAULT_ENTITLEMENT_STATE: UserEntitlementState = {
+  credits: FREE_TRIAL_INITIAL_CREDITS,
+  fullAccessExpiresAtMs: 0,
+  fullAccessActive: false,
+  fullAccessOrderRef: 'NONE',
+};
+
+export async function ensureUserAccount(user: User): Promise<UserEntitlementState> {
+  if (!user.emailVerified || !user.email) {
+    return DEFAULT_ENTITLEMENT_STATE;
+  }
+
+  const path = `users/${user.uid}`;
+  const ref = doc(db, 'users', user.uid);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        uid: user.uid,
+        email: user.email.slice(0, 200),
+        displayName: (user.displayName || user.email.split('@')[0] || 'Pengguna').slice(0, 120),
+        role: 'member',
+        credits: FREE_TRIAL_INITIAL_CREDITS,
+        fullAccessExpiresAtMs: 0,
+        fullAccessOrderRef: 'NONE',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return DEFAULT_ENTITLEMENT_STATE;
+    }
+
+    const data = snap.data();
+    const hasAllBillingFields =
+      typeof data.credits === 'number' &&
+      typeof data.fullAccessExpiresAtMs === 'number' &&
+      typeof data.fullAccessOrderRef === 'string';
+
+    if (!hasAllBillingFields) {
+      await updateDoc(ref, {
+        credits: FREE_TRIAL_INITIAL_CREDITS,
+        fullAccessExpiresAtMs: 0,
+        fullAccessOrderRef: 'NONE',
+        updatedAt: serverTimestamp(),
+      });
+      return DEFAULT_ENTITLEMENT_STATE;
+    }
+
+    const credits = Math.max(0, Math.min(FREE_TRIAL_INITIAL_CREDITS, Math.floor(data.credits)));
+    const fullAccessExpiresAtMs = Math.max(0, Math.floor(data.fullAccessExpiresAtMs));
+    const fullAccessOrderRef = String(data.fullAccessOrderRef || 'NONE');
+    return {
+      credits,
+      fullAccessExpiresAtMs,
+      fullAccessActive: fullAccessExpiresAtMs > Date.now(),
+      fullAccessOrderRef,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deductFreeTrialCredits(
+  user: User,
+  amount = FREE_TRIAL_COST_PER_QUESTION
+): Promise<number> {
+  if (!user.emailVerified) {
+    throw new Error('Verifikasi email akun terlebih dahulu.');
+  }
+  const entitlement = await ensureUserAccount(user);
+  if (entitlement.credits < amount) {
+    throw new Error(
+      `Token gratis Anda tidak mencukupi (sisa ${entitlement.credits} token, butuh ${amount} token per pertanyaan Python).`
+    );
+  }
+  const nextCredits = Math.max(0, entitlement.credits - amount);
+  const path = `users/${user.uid}`;
+  try {
+    await updateDoc(doc(db, 'users', user.uid), {
+      credits: nextCredits,
+      updatedAt: serverTimestamp(),
+    });
+    return nextCredits;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function activateFullAccessSubscription(
+  user: User
+): Promise<UserEntitlementState> {
+  if (!user.emailVerified) {
+    throw new Error('Verifikasi email akun terlebih dahulu sebelum mengaktifkan Full Akses.');
+  }
+  const current = await ensureUserAccount(user);
+  const now = Date.now();
+  const baseMs = Math.max(now, current.fullAccessExpiresAtMs);
+  const expiresAtMs = baseMs + FULL_ACCESS_DURATION_DAYS * 24 * 60 * 60 * 1000;
+  const orderRef = `SUB500K-${now.toString(36).toUpperCase()}`;
+  const path = `users/${user.uid}`;
+  try {
+    await updateDoc(doc(db, 'users', user.uid), {
+      fullAccessExpiresAtMs: expiresAtMs,
+      fullAccessOrderRef: orderRef,
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      credits: current.credits,
+      fullAccessExpiresAtMs: expiresAtMs,
+      fullAccessActive: true,
+      fullAccessOrderRef: orderRef,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function listUnlockedSkills(user: User): Promise<PurchasableItemId[]> {
+  if (!user.emailVerified) return [];
+  const path = `users/${user.uid}/unlockedSkills`;
+  try {
+    const q = query(
+      collection(db, 'users', user.uid, 'unlockedSkills'),
+      where('userId', '==', user.uid),
+      limit(30)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => String(d.data().skill) as PurchasableItemId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function unlockSkillForUser(
+  user: User,
+  skill: PurchasableItemId,
+  priceLabel = 'Berbayar'
+): Promise<void> {
+  if (!user.emailVerified) {
+    throw new Error('Verifikasi email akun terlebih dahulu sebelum membeli atau mengaktifkan item.');
+  }
+  await ensureUserAccount(user);
+  const path = `users/${user.uid}/unlockedSkills/${skill}`;
+  const orderRef = `ORD-${Date.now().toString(36).toUpperCase()}`;
+  try {
+    await setDoc(doc(db, 'users', user.uid, 'unlockedSkills', skill), {
+      userId: user.uid,
+      skill,
+      orderRef,
+      priceLabel: priceLabel.slice(0, 40) || 'Berbayar',
+      unlockedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
   }
 }

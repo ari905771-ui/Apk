@@ -291,28 +291,6 @@ export function ProfileEditor({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1.5">Facebook</label>
-              <input
-                type="url"
-                value={form.socials.facebook}
-                onChange={(e) =>
-                  setForm({ ...form, socials: { ...form.socials, facebook: e.target.value } })
-                }
-                className="w-full px-3 py-2 text-sm rounded-lg bg-[#0A0A0B] border border-zinc-800 text-zinc-100 focus:outline-none focus:border-zinc-500"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1.5">Twitter</label>
-              <input
-                type="url"
-                value={form.socials.twitter}
-                onChange={(e) =>
-                  setForm({ ...form, socials: { ...form.socials, twitter: e.target.value } })
-                }
-                className="w-full px-3 py-2 text-sm rounded-lg bg-[#0A0A0B] border border-zinc-800 text-zinc-100 focus:outline-none focus:border-zinc-500"
-              />
-            </div>
-            <div>
               <label className="block text-xs font-medium text-zinc-400 mb-1.5">Telegram</label>
               <input
                 type="url"

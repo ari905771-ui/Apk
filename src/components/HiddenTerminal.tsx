@@ -27,6 +27,14 @@ import {
   COBY_SKILL_MAP,
   COBY_SKILLS,
   CobySkillId,
+  FREE_TRIAL_COST_PER_QUESTION,
+  FREE_TRIAL_INITIAL_CREDITS,
+  FREE_USER_SKILLS,
+  FULL_ACCESS_MONTHLY_PRICE,
+  PurchasableItemId,
+  canAccessAppFeature,
+  hasUnlimitedSkillAccess,
+  isSkillUnlockedForUser,
 } from '../data/cobySkills';
 import {
   OWNER_EMAIL,
@@ -63,6 +71,13 @@ interface HiddenTerminalProps {
   user: User | null;
   authReady: boolean;
   isOwner: boolean;
+  purchasedSkills: PurchasableItemId[];
+  hasFullAccess: boolean;
+  trialCredits: number;
+  onConsumeTrialCredits: (amount: number) => Promise<number>;
+  onBuySkill?: (skillId: PurchasableItemId, priceLabel?: string) => void;
+  onActivateFullAccess?: () => void;
+  onOpenCatalog?: () => void;
   onSignIn: () => Promise<void>;
   onSignOut: () => Promise<void>;
   profile: UserProfile;
@@ -89,6 +104,8 @@ const VALID_TABS: Record<string, TabId> = {
   berkas: 'files',
   files: 'files',
   upload: 'files',
+  gmail: 'gmail',
+  email: 'gmail',
   kontak: 'contact',
   contact: 'contact',
 };
@@ -102,6 +119,13 @@ export function HiddenTerminal({
   user,
   authReady,
   isOwner,
+  purchasedSkills,
+  hasFullAccess,
+  trialCredits,
+  onConsumeTrialCredits,
+  onBuySkill,
+  onActivateFullAccess,
+  onOpenCatalog,
   onSignIn,
   onSignOut,
   profile,
@@ -115,12 +139,13 @@ export function HiddenTerminal({
   onExportBackup,
   onNotify,
 }: HiddenTerminalProps) {
+  const isVerifiedUser = Boolean(user && user.emailVerified);
   const [activeSkill, setActiveSkill] = useState<CobySkillId>('python');
   const [lines, setLines] = useState<TerminalLine[]>([
     {
       id: 1,
       kind: 'output',
-      text: `${profile.siteName} Terminal — Coby siap membantu dengan skill Python, Java, JS/TS, SQL, Go, PHP, C++, HTML/CSS, Mobile, Kotlin, Android, iOS/Swift, Game & 3D, Debug, dan Review. Ketik "help" untuk daftar perintah.`,
+      text: `${profile.siteName} Terminal — Mode Gratis memberi ${FREE_TRIAL_INITIAL_CREDITS} token khusus tes Skill 1 Python (${FREE_TRIAL_COST_PER_QUESTION} kredit/pertanyaan). Semua fitur & skill lain terkunci kecuali dibeli atau memakai Full Akses (${FULL_ACCESS_MONTHLY_PRICE}). Admin gratis penuh.`,
     },
   ]);
   const [input, setInput] = useState('');
@@ -152,16 +177,26 @@ export function HiddenTerminal({
 
   useEffect(() => {
     if (open && initialSkill) {
-      setActiveSkill(initialSkill);
+      if (isSkillUnlockedForUser(initialSkill, isOwner, purchasedSkills, hasFullAccess)) {
+        setActiveSkill(initialSkill);
+      } else {
+        setActiveSkill('python');
+      }
       setShowSnippets(false);
     }
-  }, [open, initialSkill]);
+  }, [open, initialSkill, isOwner, purchasedSkills, hasFullAccess]);
 
   useEffect(() => {
-    if (open && isOwner && !showSnippets) {
+    if (!isSkillUnlockedForUser(activeSkill, isOwner, purchasedSkills, hasFullAccess)) {
+      setActiveSkill('python');
+    }
+  }, [activeSkill, isOwner, purchasedSkills, hasFullAccess]);
+
+  useEffect(() => {
+    if (open && isVerifiedUser && !showSnippets) {
       setTimeout(() => inputRef.current?.focus(), 40);
     }
-  }, [open, isOwner, showSnippets]);
+  }, [open, isVerifiedUser, showSnippets]);
 
   useEffect(() => {
     if (scrollRef.current && !showSnippets) {
@@ -251,17 +286,22 @@ export function HiddenTerminal({
   };
 
   const buildWorkspaceContext = (targetFile?: UploadedFile) => {
-    const fileNames = files.map((f) => `${f.name} (${f.kind}, ${formatBytes(f.size)})`);
+    const canSeeFiles = canAccessAppFeature('files', isOwner, purchasedSkills, hasFullAccess);
+    const fileNames = canSeeFiles
+      ? files.map((f) => `${f.name} (${f.kind}, ${formatBytes(f.size)})`)
+      : [];
     const parts = [
       `Nama website: ${profile.siteName}`,
       `Profil: ${profile.name} — ${profile.title} (${profile.location})`,
       `Proyek (${projects.length}): ${projects.map((p) => p.title).join('; ') || 'belum ada'}`,
       `Artikel (${blogs.length}): ${blogs.map((b) => b.title).join('; ') || 'belum ada'}`,
-      `Berkas (${files.length}): ${fileNames.join('; ') || 'belum ada'}`,
+      canSeeFiles
+        ? `Berkas (${files.length}): ${fileNames.join('; ') || 'belum ada'}`
+        : 'Berkas: terkunci di Mode Gratis',
       `Pesan kontak masuk: ${messages.length}`,
     ];
 
-    if (targetFile?.textPreview) {
+    if (canSeeFiles && targetFile?.textPreview) {
       parts.push(`Isi berkas "${targetFile.name}":\n${targetFile.textPreview.slice(0, 12000)}`);
     }
 
@@ -274,11 +314,34 @@ export function HiddenTerminal({
     targetFile?: UploadedFile
   ) => {
     const cleaned = question.trim();
-    if (!cleaned || !user || !isOwner) return;
+    if (!cleaned || !user || !isVerifiedUser) return;
+
+    if (!isSkillUnlockedForUser(skill, isOwner, purchasedSkills, hasFullAccess)) {
+      const skillMeta = COBY_SKILL_MAP[skill];
+      pushLines([
+        {
+          kind: 'error',
+          text: `Skill "${skillMeta.label}" terkunci (${skillMeta.price ?? 'Berbayar'}). Mode gratis hanya memberi tes Skill 1 Python (200 token). Beli item "${skillMeta.label}" atau aktifkan Full Akses (${FULL_ACCESS_MONTHLY_PRICE}).`,
+        },
+      ]);
+      return;
+    }
+
+    const unlimited = hasUnlimitedSkillAccess(skill, isOwner, purchasedSkills, hasFullAccess);
+    if (!unlimited && trialCredits < FREE_TRIAL_COST_PER_QUESTION) {
+      pushLines([
+        {
+          kind: 'error',
+          text: `Token gratis habis (sisa ${trialCredits} token; butuh ${FREE_TRIAL_COST_PER_QUESTION} token per pertanyaan Python). Beli "Skill Python Tanpa Batas" (${COBY_SKILL_MAP.python.price ?? 'Rp 75.000'}) atau aktifkan Full Akses (${FULL_ACCESS_MONTHLY_PRICE}).`,
+        },
+      ]);
+      return;
+    }
+
     setBusy(true);
     try {
       const idToken = await user.getIdToken();
-      const history = lines
+      const chatHistory = lines
         .filter((l) => l.kind === 'input' || l.kind === 'ai')
         .slice(-10)
         .map((l) => ({
@@ -286,37 +349,64 @@ export function HiddenTerminal({
           text: l.kind === 'input' ? l.text.replace(/^\$\s*/, '') : l.text,
         }));
 
-      const { ok, data } = await safeJsonFetch<{ result?: string; error?: string }>(
-        '/api/ai/generate',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({
-            prompt: cleaned,
-            type: 'terminal',
-            skill,
-            context: buildWorkspaceContext(targetFile),
-            history,
-          }),
+      const { ok, unreachableBackend, data } = await safeJsonFetch<{
+        result?: string;
+        error?: string;
+      }>('/api/ai/generate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          prompt: cleaned,
+          type: 'terminal',
+          skill,
+          context: buildWorkspaceContext(targetFile),
+          history: chatHistory,
+        }),
+      });
+      if (!ok || data.error || !data.result) {
+        if (unreachableBackend) {
+          pushLines([
+            {
+              kind: 'error',
+              text: 'Server Coby AI belum terhubung dari perangkat ini. Periksa koneksi atau URL Server APK tanpa mengurangi token Anda.',
+            },
+          ]);
+        } else {
+          pushLines([
+            {
+              kind: 'error',
+              text: `Coby error: ${data.error || 'Gagal mendapatkan jawaban.'}`,
+            },
+          ]);
         }
-      );
-      if (!ok || data.error) {
-        pushLines([
-          {
-            kind: 'error',
-            text: `Coby error: ${data.error || 'Gagal mendapatkan jawaban.'}`,
-          },
-        ]);
       } else {
+        let creditNote = '';
+        if (!unlimited) {
+          try {
+            const remaining = await onConsumeTrialCredits(FREE_TRIAL_COST_PER_QUESTION);
+            creditNote = `\n\n[Mode Gratis: -${FREE_TRIAL_COST_PER_QUESTION} token · Sisa token: ${remaining}]`;
+          } catch (creditErr) {
+            pushLines([
+              {
+                kind: 'error',
+                text:
+                  creditErr instanceof Error
+                    ? creditErr.message
+                    : 'Gagal memotong token uji coba Python.',
+              },
+            ]);
+            return;
+          }
+        }
         pushLines([
           {
             kind: 'ai',
             skill,
             prompt: cleaned,
-            text: String(data.result).trim(),
+            text: `${String(data.result).trim()}${creditNote}`,
           },
         ]);
       }
@@ -324,7 +414,7 @@ export function HiddenTerminal({
       pushLines([
         {
           kind: 'error',
-          text: 'Tidak dapat menghubungi Coby di server. Periksa koneksi lalu coba lagi.',
+          text: 'Gagal menghubungi server Coby AI. Token Anda tidak dipotong.',
         },
       ]);
     } finally {
@@ -400,7 +490,7 @@ export function HiddenTerminal({
 
   const runCommand = (raw: string) => {
     const trimmed = raw.trim();
-    if (!trimmed || busy || !isOwner) return;
+    if (!trimmed || busy || !isVerifiedUser) return;
 
     setShowSnippets(false);
     setHistory((prev) => [trimmed, ...prev.slice(0, 29)]);
@@ -412,10 +502,20 @@ export function HiddenTerminal({
 
     pushLines([{ kind: 'input', text: `$ ${trimmed}` }]);
 
-    // Direct skill shortcut commands: py <tanya>, java <tanya>, copilot <tanya>, etc.
+    // Direct skill shortcut commands: py <tanya>, heck <tanya>, copilot <tanya>, etc.
     const shortcutSkill = COBY_ALIAS_MAP[cmd];
-    if (shortcutSkill && cmd !== 'umum' && cmd !== 'general' && argText) {
+    if (shortcutSkill && argText) {
       const effectiveSkill = cmd === 'copilot' || cmd === 'ai' ? activeSkill : shortcutSkill;
+      if (!isSkillUnlockedForUser(effectiveSkill, isOwner, purchasedSkills, hasFullAccess)) {
+        const meta = COBY_SKILL_MAP[effectiveSkill];
+        pushLines([
+          {
+            kind: 'error',
+            text: `Skill "${meta.label}" terkunci (${meta.price ?? 'Berbayar'}). Mode gratis hanya memberi tes Skill 1 Python (200 token, 90/tanya). Beli item ini atau Full Akses (${FULL_ACCESS_MONTHLY_PRICE}).`,
+          },
+        ]);
+        return;
+      }
       setActiveSkill(effectiveSkill);
       void askCoby(argText, effectiveSkill);
       return;
@@ -427,31 +527,27 @@ export function HiddenTerminal({
           {
             kind: 'output',
             text: [
-              'Coby Copilot Gratis (multi-turn, khusus akun pemilik):',
-              '  copilot <tugas>        Tanya Coby Copilot langsung dengan riwayat chat aktif',
-              '  skills                 Daftar seluruh skill bahasa & engineering Coby',
-              '  skill <nama>           Ganti skill aktif (python|java|js|sql|go|php|cpp|web|mobile|kt|android|ios|game|debug|review|umum)',
-              '  py <tugas>             Tanya Coby dengan skill Python',
-              '  java <tugas>           Tanya Coby dengan skill Java',
-              '  js <tugas>             Tanya Coby dengan skill JavaScript / TypeScript',
-              '  sql <tugas>            Tanya Coby dengan skill SQL',
-              '  mobile|kt|android|ios  Skill pengembangan aplikasi mobile (Android 10 - 17+, Kotlin, Swift)',
-              '  game <tugas>           Skill Game & 3D (karakter, musuh/AI, fisika, Three.js, Unity, Godot)',
-              '  go|php|cpp|web <tugas> Shortcut skill lainnya',
-              '  debug|review <kode>    Bantu lacak bug atau tinjau kualitas kode',
-              '  snippets               Lihat snippet yang tersimpan di cloud akun Anda',
+              `Coby Copilot (${
+                isOwner
+                  ? 'Admin — Semua Fitur & Skill Gratis'
+                  : hasFullAccess
+                  ? 'Full Akses 500k/bulan Aktif'
+                  : `Mode Gratis — Sisa ${trialCredits}/${FREE_TRIAL_INITIAL_CREDITS} Token (Hanya Tes Skill 1 Python, ${FREE_TRIAL_COST_PER_QUESTION}/tanya)`
+              }):`,
+              '  py <tugas>             Tes Skill 1 Python (90 token/tanya di Mode Gratis; unlimited jika dibeli)',
+              '  skills                 Daftar seluruh skill & status kunci akun Anda',
+              '  skill <nama>           Pilih skill yang sudah terbuka di akun Anda',
+              '  copilot <tugas>        Tanya skill yang sedang aktif',
+              isOwner ? '  snippets               Lihat snippet yang tersimpan di cloud Admin' : '',
               '',
               'Perintah workspace:',
-              '  status                 Ringkasan workspace & penyimpanan',
-              '  ls | files             Daftar berkas unggahan',
-              '  cat <nama-berkas>      Lihat pratinjau berkas teks',
-              '  ask <berkas> <tanya>   Minta Coby menganalisis isi berkas',
-              '  profile | projects | blogs | messages',
-              '  open <menu>            Buka halaman (tentang|portofolio|blog|studio|berkas|kontak)',
-              '  theme <warna>          Ubah aksen (cobalt|emerald|amber|rose)',
-              '  export                 Unduh backup JSON',
+              '  status                 Ringkasan token, akses & workspace',
+              '  ls | files | cat       Akses File Vault (Terkunci di Mode Gratis)',
+              '  open <menu>            Buka halaman (tentang|portofolio|blog|studio|berkas|gmail|kontak)',
               '  clear | logout | exit',
-            ].join('\n'),
+            ]
+              .filter(Boolean)
+              .join('\n'),
           },
         ]);
         break;
@@ -460,12 +556,32 @@ export function HiddenTerminal({
         pushLines([
           {
             kind: 'output',
-            text: COBY_SKILLS.map(
-              (s) =>
-                `${s.id === activeSkill ? '*' : ' '} ${s.alias.padEnd(7)} ${s.label.padEnd(
-                  10
-                )} — ${s.description}`
-            ).join('\n'),
+            text: COBY_SKILLS.map((s) => {
+              const unlocked = isSkillUnlockedForUser(
+                s.id,
+                isOwner,
+                purchasedSkills,
+                hasFullAccess
+              );
+              const unlimited = hasUnlimitedSkillAccess(
+                s.id,
+                isOwner,
+                purchasedSkills,
+                hasFullAccess
+              );
+              const badge = isOwner
+                ? '[ADMIN GRATIS]'
+                : hasFullAccess
+                ? '[FULL AKSES]'
+                : unlimited
+                ? '[DIBELI · UNLIMITED]'
+                : FREE_USER_SKILLS.has(s.id)
+                ? `[TES GRATIS · ${trialCredits} TOKEN]`
+                : `[TERKUNCI · ${s.price ?? 'Beli'}]`;
+              return `${s.id === activeSkill ? '*' : ' '} ${s.alias.padEnd(7)} ${s.label.padEnd(
+                18
+              )} ${unlocked ? badge : `[TERKUNCI · ${s.price ?? 'Beli'}]`}`;
+            }).join('\n'),
           },
         ]);
         break;
@@ -476,7 +592,17 @@ export function HiddenTerminal({
           pushLines([
             {
               kind: 'error',
-              text: 'Skill tidak dikenal. Gunakan: python, java, js, sql, go, php, cpp, web, mobile, kt, android, ios, game, debug, review, umum',
+              text: 'Skill tidak dikenal. Gunakan: python, umum, heck, java, js, sql, go, php, cpp, web, mobile, kt, android, ios, game, debug, review',
+            },
+          ]);
+          break;
+        }
+        if (!isSkillUnlockedForUser(mapped, isOwner, purchasedSkills, hasFullAccess)) {
+          const meta = COBY_SKILL_MAP[mapped];
+          pushLines([
+            {
+              kind: 'error',
+              text: `Skill "${meta.label}" (${meta.price ?? 'Berbayar'}) terkunci. Mode gratis hanya untuk tes Skill 1 Python. Beli item ini atau Full Akses (${FULL_ACCESS_MONTHLY_PRICE}).`,
             },
           ]);
           break;
@@ -492,6 +618,15 @@ export function HiddenTerminal({
       }
 
       case 'snippets':
+        if (!isOwner) {
+          pushLines([
+            {
+              kind: 'error',
+              text: 'Penyimpanan cloud snippet khusus akun Admin. Gunakan tombol Salin pada balasan Coby.',
+            },
+          ]);
+          break;
+        }
         setShowSnippets(true);
         break;
 
@@ -503,14 +638,25 @@ export function HiddenTerminal({
             kind: 'output',
             text: [
               `Website       : ${profile.siteName}`,
-              `Pemilik       : ${user?.email ?? OWNER_EMAIL}`,
+              `Akun          : ${user?.email ?? OWNER_EMAIL}`,
+              `Paket Akses   : ${
+                isOwner
+                  ? 'Admin (Semua Gratis Tanpa Batas)'
+                  : hasFullAccess
+                  ? `Full Akses (${FULL_ACCESS_MONTHLY_PRICE})`
+                  : `Mode Gratis (${trialCredits}/${FREE_TRIAL_INITIAL_CREDITS} token · Tes Python ${FREE_TRIAL_COST_PER_QUESTION}/tanya)`
+              }`,
               `Skill Aktif   : ${COBY_SKILL_MAP[activeSkill].label}`,
+              `Item Dibeli   : ${purchasedSkills.length} item`,
               `Tema Aksen    : ${theme}`,
               `Proyek        : ${projects.length}`,
               `Artikel       : ${blogs.length}`,
-              `Berkas        : ${files.length}`,
+              `Berkas        : ${
+                canAccessAppFeature('files', isOwner, purchasedSkills, hasFullAccess)
+                  ? files.length
+                  : 'Terkunci (Mode Gratis)'
+              }`,
               `CV Utama      : ${cv ? cv.name : '(belum dipilih)'}`,
-              `Pesan Masuk   : ${messages.length}`,
               `Penyimpanan   : ${formatBytes(bytes)}`,
             ].join('\n'),
           },
@@ -520,6 +666,15 @@ export function HiddenTerminal({
 
       case 'ls':
       case 'files':
+        if (!canAccessAppFeature('files', isOwner, purchasedSkills, hasFullAccess)) {
+          pushLines([
+            {
+              kind: 'error',
+              text: `Fitur Berkas terkunci di Mode Gratis. Beli "Paket Upload & File Vault" atau Full Akses (${FULL_ACCESS_MONTHLY_PRICE}).`,
+            },
+          ]);
+          break;
+        }
         if (files.length === 0) {
           pushLines([{ kind: 'output', text: '(tidak ada berkas di vault)' }]);
         } else {
@@ -540,6 +695,15 @@ export function HiddenTerminal({
         break;
 
       case 'cat': {
+        if (!canAccessAppFeature('files', isOwner, purchasedSkills, hasFullAccess)) {
+          pushLines([
+            {
+              kind: 'error',
+              text: `Fitur Berkas terkunci di Mode Gratis. Beli "Paket Upload & File Vault" atau Full Akses (${FULL_ACCESS_MONTHLY_PRICE}).`,
+            },
+          ]);
+          break;
+        }
         if (!argText) {
           pushLines([{ kind: 'error', text: 'Gunakan: cat <nama-berkas>' }]);
           break;
@@ -575,6 +739,15 @@ export function HiddenTerminal({
       }
 
       case 'ask': {
+        if (!canAccessAppFeature('files', isOwner, purchasedSkills, hasFullAccess)) {
+          pushLines([
+            {
+              kind: 'error',
+              text: `Fitur analisis Berkas terkunci di Mode Gratis. Beli "Paket Upload & File Vault" atau Full Akses (${FULL_ACCESS_MONTHLY_PRICE}).`,
+            },
+          ]);
+          break;
+        }
         if (args.length < 2) {
           pushLines([{ kind: 'error', text: 'Gunakan: ask <nama-berkas> <pertanyaan>' }]);
           break;
@@ -698,7 +871,12 @@ export function HiddenTerminal({
         break;
 
       case 'whoami':
-        pushLines([{ kind: 'output', text: `${user?.email ?? OWNER_EMAIL} (Pemilik)` }]);
+        pushLines([
+          {
+            kind: 'output',
+            text: `${user?.email ?? OWNER_EMAIL} (${isOwner ? 'Admin — Semua Gratis' : 'Pengguna'})`,
+          },
+        ]);
         break;
 
       case 'date':
@@ -773,26 +951,40 @@ export function HiddenTerminal({
         <div className="flex items-center justify-between gap-4 px-4 py-3 border-b border-zinc-800 bg-[#141416]">
           <div className="flex items-center gap-2 text-xs font-mono text-zinc-200 min-w-0">
             <Sparkles className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-            <span className="truncate">Terminal &amp; Coby Copilot — {profile.siteName}</span>
-            <span className="hidden sm:inline-block px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-sans font-medium text-emerald-300 shrink-0">
-              Copilot Gratis
+            <span className="truncate">Terminal &amp; Coby — {profile.siteName}</span>
+            <span
+              className={`hidden sm:inline-block px-2 py-0.5 rounded border text-[10px] font-sans font-medium shrink-0 ${
+                isOwner || hasFullAccess
+                  ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                  : trialCredits >= FREE_TRIAL_COST_PER_QUESTION
+                  ? 'bg-blue-500/15 border-blue-500/30 text-blue-300'
+                  : 'bg-rose-500/15 border-rose-500/30 text-rose-300'
+              }`}
+            >
+              {isOwner
+                ? 'Admin Gratis Penuh'
+                : hasFullAccess
+                ? 'Full Akses Aktif'
+                : `Token: ${trialCredits}/${FREE_TRIAL_INITIAL_CREDITS} (90/tanya)`}
             </span>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {isOwner && (
+            {isVerifiedUser && (
               <>
-                <button
-                  type="button"
-                  onClick={() => setShowSnippets((prev) => !prev)}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors whitespace-nowrap ${
-                    showSnippets
-                      ? 'bg-zinc-800 border-zinc-600 text-zinc-100'
-                      : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-100'
-                  }`}
-                >
-                  Snippet ({snippets.length}{snippetHasMore ? '+' : ''})
-                </button>
+                {isOwner && (
+                  <button
+                    type="button"
+                    onClick={() => setShowSnippets((prev) => !prev)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors whitespace-nowrap ${
+                      showSnippets
+                        ? 'bg-zinc-800 border-zinc-600 text-zinc-100'
+                        : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-100'
+                    }`}
+                  >
+                    Snippet ({snippets.length}{snippetHasMore ? '+' : ''})
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void onSignOut()}
@@ -820,19 +1012,19 @@ export function HiddenTerminal({
           <div className="flex-1 flex items-center justify-center p-6 text-xs text-zinc-400">
             Memeriksa akses akun...
           </div>
-        ) : !user || !isOwner ? (
+        ) : !isVerifiedUser ? (
           <div className="flex-1 flex flex-col items-center justify-center p-6 sm:p-8 text-center overflow-y-auto">
             <div className="w-full max-w-sm space-y-5">
               <div className="flex flex-col items-center space-y-3">
                 <div className="w-11 h-11 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center">
-                  <Lock className={`w-5 h-5 ${user ? 'text-rose-400' : 'text-zinc-200'}`} />
+                  <Lock className={`w-5 h-5 ${user ? 'text-amber-400' : 'text-zinc-200'}`} />
                 </div>
                 <div className="space-y-1.5">
                   <h2 className="font-serif text-xl text-zinc-50">
-                    {user ? 'Verifikasi / Akses Ditolak' : 'Akses Khusus Pemilik'}
+                    {user ? 'Verifikasi Email Akun Anda' : 'Masuk untuk Coby Copilot'}
                   </h2>
                   <p className="text-xs text-zinc-400 leading-relaxed">
-                    Terminal &amp; Coby dikunci khusus untuk akun pemilik ({OWNER_EMAIL}).
+                    Mode gratis memberi {FREE_TRIAL_INITIAL_CREDITS} token khusus tes Skill 1 Python ({FREE_TRIAL_COST_PER_QUESTION} kredit/pertanyaan). Fitur &amp; skill lain terbuka dengan membeli item atau Full Akses ({FULL_ACCESS_MONTHLY_PRICE}).
                   </p>
                 </div>
               </div>
@@ -844,9 +1036,12 @@ export function HiddenTerminal({
                 authReady={authReady}
                 onGoogleSignIn={handleSignInClick}
                 onSignOut={onSignOut}
+                onViewCatalog={onOpenCatalog}
                 onEmailSuccess={(signedUser) => {
                   if (isVerifiedOwner(signedUser)) {
-                    onNotify('Berhasil masuk sebagai pemilik Web Aridop.');
+                    onNotify('Berhasil masuk sebagai Admin Web Aridop. Semua skill & token gratis penuh.');
+                  } else if (signedUser.emailVerified) {
+                    onNotify(`Berhasil masuk sebagai ${signedUser.email}. Mode Gratis: 200 token tes Python aktif.`);
                   }
                 }}
                 onNotify={onNotify}
@@ -855,26 +1050,89 @@ export function HiddenTerminal({
           </div>
         ) : (
           <>
+            {/* Trial / Entitlement Strip for non-admin users */}
+            {!isOwner && !hasFullAccess && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-zinc-800/80 bg-[#101014] text-[11px]">
+                <span className="text-zinc-300">
+                  Mode Gratis:{' '}
+                  <strong
+                    className={
+                      trialCredits >= FREE_TRIAL_COST_PER_QUESTION
+                        ? 'text-blue-300'
+                        : 'text-rose-400'
+                    }
+                  >
+                    {trialCredits} / {FREE_TRIAL_INITIAL_CREDITS} token
+                  </strong>{' '}
+                  · Tes Skill 1 Python ({FREE_TRIAL_COST_PER_QUESTION} token/tanya)
+                </span>
+                <div className="flex items-center gap-2">
+                  {!purchasedSkills.includes('python') && onBuySkill && (
+                    <button
+                      type="button"
+                      onClick={() => onBuySkill('python', COBY_SKILL_MAP.python.price)}
+                      className="px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-100 font-medium transition-colors"
+                    >
+                      Beli Python Unlimited
+                    </button>
+                  )}
+                  {onActivateFullAccess && (
+                    <button
+                      type="button"
+                      onClick={onActivateFullAccess}
+                      className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-medium transition-colors"
+                    >
+                      Full Akses ({FULL_ACCESS_MONTHLY_PRICE})
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Interactive Skill Selector */}
             <div className="flex items-center gap-1.5 px-4 py-2 border-b border-zinc-800/80 bg-[#111114] overflow-x-auto">
               {COBY_SKILLS.map((skill) => {
                 const active = activeSkill === skill.id;
+                const unlocked = isSkillUnlockedForUser(
+                  skill.id,
+                  isOwner,
+                  purchasedSkills,
+                  hasFullAccess
+                );
                 return (
                   <button
                     key={skill.id}
                     type="button"
                     onClick={() => {
+                      if (!unlocked) {
+                        if (onBuySkill) {
+                          onBuySkill(skill.id, skill.price);
+                        } else {
+                          onNotify(
+                            `Skill ${skill.label} (${skill.price ?? 'Berbayar'}) terkunci. Beli item ini atau Full Akses (${FULL_ACCESS_MONTHLY_PRICE}).`,
+                            'error'
+                          );
+                        }
+                        return;
+                      }
                       setActiveSkill(skill.id);
                       setShowSnippets(false);
                     }}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 border ${
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 border ${
                       active
                         ? 'bg-zinc-100 text-zinc-950 border-zinc-100'
-                        : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-zinc-100 hover:border-zinc-700'
+                        : unlocked
+                        ? 'bg-zinc-900 text-zinc-300 border-zinc-800 hover:text-zinc-100 hover:border-zinc-700'
+                        : 'bg-zinc-950 text-zinc-500 border-zinc-800/70 hover:text-zinc-300 hover:border-zinc-700'
                     }`}
-                    title={skill.description}
+                    title={
+                      unlocked
+                        ? skill.description
+                        : `Terkunci (${skill.price ?? 'Berbayar'}) — Beli item ${skill.label} atau Full Akses ${FULL_ACCESS_MONTHLY_PRICE}`
+                    }
                   >
-                    {skill.label}
+                    {!unlocked && <Lock className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
+                    <span>{skill.label}</span>
                   </button>
                 );
               })}
@@ -884,7 +1142,7 @@ export function HiddenTerminal({
               <div className="flex-1 overflow-y-auto p-4 space-y-3">
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <p className="text-xs text-zinc-400">
-                    Snippet tersimpan pribadi di akun {user.email}
+                    Snippet tersimpan pribadi di akun {user?.email ?? OWNER_EMAIL}
                   </p>
                   <div className="flex items-center gap-3">
                     <button
@@ -1034,18 +1292,20 @@ export function HiddenTerminal({
                                   </>
                                 )}
                               </button>
-                              <button
-                                type="button"
-                                disabled={savingId === line.id}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void handleSaveLine(line);
-                                }}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 disabled:opacity-50"
-                              >
-                                <Bookmark className="w-3 h-3" />
-                                <span>{savingId === line.id ? 'Menyimpan...' : 'Simpan'}</span>
-                              </button>
+                              {isOwner && (
+                                <button
+                                  type="button"
+                                  disabled={savingId === line.id}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleSaveLine(line);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 disabled:opacity-50"
+                                >
+                                  <Bookmark className="w-3 h-3" />
+                                  <span>{savingId === line.id ? 'Menyimpan...' : 'Simpan'}</span>
+                                </button>
+                              )}
                             </div>
                           </div>
                           <pre className="whitespace-pre-wrap break-words text-zinc-200">

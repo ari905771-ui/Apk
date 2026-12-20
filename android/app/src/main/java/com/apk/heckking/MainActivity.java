@@ -10,6 +10,7 @@ import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -26,6 +27,24 @@ import java.io.OutputStream;
 public class MainActivity extends BridgeActivity {
     private boolean webViewConfigured = false;
     private String pendingBridgeToken = null;
+
+    private class AndroidAuthBridge {
+        @JavascriptInterface
+        public void openExternalBrowser(String url) {
+            if (url == null) return;
+            String trimmed = url.trim();
+            if (!(trimmed.startsWith("https://") || trimmed.startsWith("http://"))) return;
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(trimmed));
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "Tidak dapat membuka Chrome.", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -92,6 +111,7 @@ public class MainActivity extends BridgeActivity {
         CookieManager cookieManager = CookieManager.getInstance();
         cookieManager.setAcceptCookie(true);
         cookieManager.setAcceptThirdPartyCookies(webView, true);
+        webView.addJavascriptInterface(new AndroidAuthBridge(), "AndroidBridge");
 
         webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
             if (url == null || url.isEmpty()) return;

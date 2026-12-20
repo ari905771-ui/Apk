@@ -11,7 +11,6 @@ import {
   Copy,
   Download,
   ExternalLink,
-  Facebook,
   Globe,
   Instagram,
   KeyRound,
@@ -21,13 +20,12 @@ import {
   Palette,
   Plus,
   Send,
-  ShieldAlert,
   ShieldCheck,
   Sparkles,
   TerminalSquare,
   Trash2,
-  Twitter,
   Upload,
+  UserCheck,
   X,
 } from 'lucide-react';
 import {
@@ -63,17 +61,37 @@ import { OwnerLoginForm } from './components/OwnerLoginForm';
 import { GameStudio3D } from './components/GameStudio3D';
 import { EarthBackground } from './components/EarthBackground';
 import { BackgroundSettingsModal } from './components/BackgroundSettingsModal';
-import { COBY_SKILLS, CobySkillId } from './data/cobySkills';
+import { GmailPanel } from './components/GmailPanel';
+import {
+  COBY_SKILL_MAP,
+  COBY_SKILLS,
+  CobySkillId,
+  FREE_TRIAL_COST_PER_QUESTION,
+  FREE_TRIAL_INITIAL_CREDITS,
+  FULL_ACCESS_MONTHLY_PRICE,
+  PurchasableItemId,
+  canAccessAppFeature,
+  getPurchasableItemLabel,
+  hasUnlimitedSkillAccess,
+  isSkillUnlockedForUser,
+} from './data/cobySkills';
 import {
   OWNER_EMAIL,
+  activateFullAccessSubscription,
   auth,
+  consumeGoogleRedirectResult,
+  deductFreeTrialCredits,
   ensureOwnerMeta,
+  ensureUserAccount,
   extractGoogleBridgeCode,
   getAuthErrorMessage,
+  getCachedGmailAccessToken,
   isVerifiedOwner,
+  listUnlockedSkills,
   signInWithApkBridgeCode,
   signInWithGoogle,
   signOutOwner,
+  unlockSkillForUser,
 } from './lib/firebase';
 import { isApkRuntime, safeJsonFetch } from './lib/api';
 
@@ -83,6 +101,7 @@ const NAV_ITEMS: { id: TabId; label: string }[] = [
   { id: 'blog', label: 'Blog' },
   { id: 'studio', label: 'Studio 3D' },
   { id: 'files', label: 'Berkas' },
+  { id: 'gmail', label: 'Gmail' },
   { id: 'contact', label: 'Kontak' },
 ];
 
@@ -90,11 +109,22 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('about');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // Firebase Auth owner gate
+  // Firebase Auth gate (All verified Google users + Admin owner)
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
+  const [gmailToken, setGmailToken] = useState<string | null>(() => getCachedGmailAccessToken());
   const isOwner = isVerifiedOwner(user);
+  const isVerifiedUser = Boolean(user && user.emailVerified);
+  const [purchasedSkills, setPurchasedSkills] = useState<PurchasableItemId[]>([]);
+  const [buyingSkillId, setBuyingSkillId] = useState<PurchasableItemId | 'full_access' | null>(null);
+  const [trialCredits, setTrialCredits] = useState<number>(FREE_TRIAL_INITIAL_CREDITS);
+  const [fullAccessExpiresAtMs, setFullAccessExpiresAtMs] = useState<number>(0);
+
+  const hasFullAccess = isOwner || (isVerifiedUser && fullAccessExpiresAtMs > Date.now());
+  const canUseStudio = isVerifiedUser && canAccessAppFeature('studio', isOwner, purchasedSkills, hasFullAccess);
+  const canUseFiles = isVerifiedUser && canAccessAppFeature('files', isOwner, purchasedSkills, hasFullAccess);
+  const canUseGmail = isVerifiedUser && canAccessAppFeature('gmail', isOwner, purchasedSkills, hasFullAccess);
 
   const [profile, setProfile] = useState<UserProfile>(() => {
     const loaded = loadFromStorage(STORAGE_KEYS.profile, DEFAULT_PROFILE);
@@ -109,11 +139,28 @@ export default function App() {
       loaded.avatar === '/src/assets/images/avatar_writer_1797733230742.jpg'
         ? '/assets/aistudio/arie_avatar_7ff38d16.jpg'
         : loaded.avatar;
+    const loadedSocials = loaded.socials as Partial<UserProfile['socials']> | undefined;
+    const rawInstagram = loadedSocials?.instagram?.trim();
+    const rawTelegram = loadedSocials?.telegram?.trim();
+    const nextInstagram =
+      !rawInstagram || rawInstagram === 'https://instagram.com/dicoding'
+        ? DEFAULT_PROFILE.socials.instagram
+        : rawInstagram;
+    const nextTelegram =
+      !rawTelegram || rawTelegram === 'https://t.me/dicoding'
+        ? DEFAULT_PROFILE.socials.telegram
+        : /^https?:\/\//i.test(rawTelegram)
+          ? rawTelegram
+          : `https://${rawTelegram}`;
     return {
       ...loaded,
       siteName: nextSiteName,
       name: nextName,
       avatar: nextAvatar,
+      socials: {
+        instagram: nextInstagram,
+        telegram: nextTelegram,
+      },
     };
   });
   const [projects, setProjects] = useState<Project[]>(() =>
@@ -201,15 +248,41 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  // Subscribe to Firebase Auth state
+  // Subscribe to Firebase Auth state & sync member trial credits, Full Access & purchased items
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setAuthReady(true);
-      if (isVerifiedOwner(currentUser) && currentUser) {
+      setGmailToken(currentUser ? getCachedGmailAccessToken() : null);
+      if (!currentUser || !currentUser.emailVerified) {
+        setPurchasedSkills([]);
+        setTrialCredits(FREE_TRIAL_INITIAL_CREDITS);
+        setFullAccessExpiresAtMs(0);
+        return;
+      }
+      if (isVerifiedOwner(currentUser)) {
+        setPurchasedSkills([]);
+        setTrialCredits(FREE_TRIAL_INITIAL_CREDITS);
+        setFullAccessExpiresAtMs(0);
         void ensureOwnerMeta(currentUser).catch(() => {
           // Handled inside helper via structured logging
         });
+      } else {
+        void (async () => {
+          try {
+            const [entitlement, skills] = await Promise.all([
+              ensureUserAccount(currentUser),
+              listUnlockedSkills(currentUser),
+            ]);
+            setTrialCredits(entitlement.credits);
+            setFullAccessExpiresAtMs(entitlement.fullAccessExpiresAtMs);
+            setPurchasedSkills(skills);
+          } catch {
+            setPurchasedSkills([]);
+            setTrialCredits(FREE_TRIAL_INITIAL_CREDITS);
+            setFullAccessExpiresAtMs(0);
+          }
+        })();
       }
     });
     return unsubscribe;
@@ -229,19 +302,44 @@ export default function App() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [ownerMenuOpen]);
 
-  // Handle APK auth token arriving via deep link (com.apk.heckking://auth?token=...) or URL params
+  // Handle Google Redirect fallback & APK auth token (com.apk.heckking://auth?token=...)
   useEffect(() => {
+    void consumeGoogleRedirectResult().then((cred) => {
+      if (!cred) return;
+      const bridge = extractGoogleBridgeCode(cred);
+      if (bridge) {
+        setApkBridgeCode(bridge);
+      }
+      setGmailToken(getCachedGmailAccessToken());
+      if (isVerifiedOwner(cred.user)) {
+        setLoginModalOpen(false);
+        notify('Berhasil masuk sebagai Admin Web Aridop. Semua fitur & skill gratis!');
+      } else if (cred.user.emailVerified) {
+        setLoginModalOpen(false);
+        notify(
+          `Berhasil masuk sebagai ${cred.user.email ?? 'Pengguna'}. Mode Gratis: 200 token tes Python aktif.`
+        );
+      }
+    });
+
     const consumeBridgeToken = async (rawToken: string) => {
       const cleaned = rawToken.trim();
       if (!cleaned) return;
       try {
         const cred = await signInWithApkBridgeCode(cleaned);
+        setGmailToken(getCachedGmailAccessToken());
         if (isVerifiedOwner(cred.user)) {
           setLoginModalOpen(false);
           setApkAuthOverlayOpen(false);
-          notify('Login APK berhasil! Akses Admin Web Aridop aktif.');
+          notify('Login APK berhasil! Akses Admin Web Aridop aktif (semua skill gratis).');
+        } else if (cred.user.emailVerified) {
+          setLoginModalOpen(false);
+          setApkAuthOverlayOpen(false);
+          notify(
+            `Login APK berhasil sebagai ${cred.user.email ?? 'Pengguna'}. Mode Gratis: 200 token tes Python aktif.`
+          );
         } else {
-          notify(`Akun ${cred.user.email ?? 'ini'} bukan pemilik Web Aridop.`, 'error');
+          notify('Email akun Anda belum terverifikasi.', 'error');
         }
       } catch (err) {
         notify(getAuthErrorMessage(err), 'error');
@@ -278,33 +376,153 @@ export default function App() {
       if (bridge) {
         setApkBridgeCode(bridge);
       }
+      setGmailToken(getCachedGmailAccessToken());
       if (isVerifiedOwner(cred.user)) {
         if (!apkAuthOverlayOpen) {
           setLoginModalOpen(false);
         }
-        notify('Berhasil masuk sebagai pemilik Web Aridop. Semua fitur terbuka.');
-      } else {
+        notify('Berhasil masuk sebagai Admin Web Aridop. Semua fitur & skill terbuka gratis.');
+      } else if (cred.user.emailVerified) {
+        if (!apkAuthOverlayOpen) {
+          setLoginModalOpen(false);
+        }
         notify(
-          `Akun ${cred.user.email} bukan pemilik. Fitur khusus dikunci.`,
-          'error'
+          `Berhasil masuk sebagai ${cred.user.email ?? 'Pengguna'}. Mode Gratis: 200 token tes Python aktif.`
         );
+      } else {
+        notify('Verifikasi email akun Anda untuk mengaktifkan akses penuh.', 'error');
       }
     } catch (err) {
-      notify(getAuthErrorMessage(err), 'error');
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/redirect-pending') {
+        notify('Mengalihkan ke login Google...');
+      } else {
+        notify(getAuthErrorMessage(err), 'error');
+      }
     } finally {
       setSigningIn(false);
+    }
+  };
+
+  const handleConsumeTrialCredits = async (amount: number): Promise<number> => {
+    if (isOwner || hasFullAccess) return trialCredits;
+    if (!user || !user.emailVerified) {
+      throw new Error('Masuk terlebih dahulu.');
+    }
+    const nextCredits = await deductFreeTrialCredits(user, amount);
+    setTrialCredits(nextCredits);
+    return nextCredits;
+  };
+
+  const handleBuySkill = async (itemId: PurchasableItemId, customPrice?: string) => {
+    const itemLabel = getPurchasableItemLabel(itemId);
+    if (isOwner) {
+      if (itemId !== 'files' && itemId !== 'gmail') {
+        setTerminalInitialSkill(itemId);
+        setTerminalOpen(true);
+      }
+      notify(`Anda adalah Admin — ${itemLabel} sudah aktif gratis.`);
+      return;
+    }
+    if (!user || !user.emailVerified) {
+      setLoginModalOpen(true);
+      notify('Masuk dengan akun Google terlebih dahulu untuk membeli & membuka item.', 'error');
+      return;
+    }
+
+    const alreadyUnlimited =
+      itemId === 'files' || itemId === 'gmail'
+        ? hasFullAccess || purchasedSkills.includes(itemId)
+        : hasUnlimitedSkillAccess(itemId, isOwner, purchasedSkills, hasFullAccess);
+
+    if (alreadyUnlimited) {
+      if (itemId === 'files') {
+        handleNavigate('files');
+      } else if (itemId === 'gmail') {
+        handleNavigate('gmail');
+      } else {
+        setTerminalInitialSkill(itemId);
+        setTerminalOpen(true);
+      }
+      return;
+    }
+
+    const defaultPrice =
+      itemId === 'files'
+        ? 'Rp 100.000'
+        : itemId === 'gmail'
+        ? 'Rp 125.000'
+        : COBY_SKILL_MAP[itemId]?.price || 'Berbayar';
+    const priceLabel = customPrice || defaultPrice;
+
+    setBuyingSkillId(itemId);
+    try {
+      await unlockSkillForUser(user, itemId, priceLabel);
+      setPurchasedSkills((prev) => (prev.includes(itemId) ? prev : [...prev, itemId]));
+      notify(`${itemLabel} (${priceLabel}) berhasil dibeli! Hanya item ini yang dibuka di akun Anda.`);
+      if (itemId === 'files') {
+        handleNavigate('files');
+      } else if (itemId === 'gmail') {
+        handleNavigate('gmail');
+      }
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : 'Gagal mengaktifkan item ke akun Anda.',
+        'error'
+      );
+    } finally {
+      setBuyingSkillId(null);
+    }
+  };
+
+  const handleActivateFullAccess = async () => {
+    if (isOwner) {
+      notify('Admin Web Aridop sudah memiliki Full Akses gratis tanpa batas.');
+      return;
+    }
+    if (!user || !user.emailVerified) {
+      setLoginModalOpen(true);
+      notify(`Masuk dengan akun Google terlebih dahulu untuk mengaktifkan Full Akses (${FULL_ACCESS_MONTHLY_PRICE}).`, 'error');
+      return;
+    }
+    if (hasFullAccess) {
+      notify('Paket Full Akses bulanan Anda saat ini sudah aktif.');
+      return;
+    }
+
+    setBuyingSkillId('full_access');
+    try {
+      const updated = await activateFullAccessSubscription(user);
+      setFullAccessExpiresAtMs(updated.fullAccessExpiresAtMs);
+      notify(
+        `Full Akses (${FULL_ACCESS_MONTHLY_PRICE}) aktif! Semua 17 skill, token tanpa batas, Studio 3D, Berkas & Gmail terbuka.`
+      );
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : 'Gagal mengaktifkan Full Akses bulanan.',
+        'error'
+      );
+    } finally {
+      setBuyingSkillId(null);
     }
   };
 
   const handleSignOut = async () => {
     try {
       await signOutOwner();
+      setGmailToken(null);
+      setPurchasedSkills([]);
+      setTrialCredits(FREE_TRIAL_INITIAL_CREDITS);
+      setFullAccessExpiresAtMs(0);
       setOwnerMenuOpen(false);
       setLoginModalOpen(false);
       setEditorOpen(false);
       setNewProjectOpen(false);
       setNewBlogOpen(false);
-      notify('Anda sudah keluar dari akun pemilik.');
+      notify('Anda sudah keluar dari akun.');
     } catch {
       notify('Gagal keluar akun.', 'error');
     }
@@ -636,20 +854,25 @@ export default function App() {
             {profile.siteName}
           </button>
 
-          {/* Zone 2: 5 concise single-line text nav links */}
+          {/* Zone 2: Concise single-line nav links */}
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-zinc-400">
             {NAV_ITEMS.map((item) => {
               const active = activeTab === item.id;
+              const lockedFeature =
+                (item.id === 'studio' && !canUseStudio) ||
+                (item.id === 'files' && !canUseFiles) ||
+                (item.id === 'gmail' && !canUseGmail);
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => handleNavigate(item.id)}
-                  className={`relative py-1 transition-colors whitespace-nowrap shrink-0 hover:text-zinc-100 ${
+                  className={`relative py-1 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 hover:text-zinc-100 ${
                     active ? 'text-zinc-50' : ''
                   }`}
                 >
-                  {item.label}
+                  {lockedFeature && <Lock className="w-3 h-3 text-amber-400/80 shrink-0" />}
+                  <span>{item.label}</span>
                   {active && (
                     <span
                       className={`absolute left-0 right-0 -bottom-[21px] h-[2px] ${accent.underline}`}
@@ -660,9 +883,9 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: 1 primary owner login/account menu (+ mobile menu toggle) */}
+          {/* Zone 3: 1 primary login/account menu (+ mobile menu toggle) */}
           <div className="flex items-center gap-3 shrink-0">
-            {isOwner ? (
+            {isVerifiedUser && user ? (
               <div className="relative hidden sm:block" ref={ownerMenuRef}>
                 <button
                   type="button"
@@ -670,40 +893,72 @@ export default function App() {
                   className="inline-flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-lg bg-[#141416] hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-100 transition-colors whitespace-nowrap shrink-0"
                 >
                   <img
-                    src={profile.avatar}
-                    alt={profile.name}
+                    src={isOwner ? profile.avatar : user.photoURL || profile.avatar}
+                    alt={isOwner ? profile.name : user.displayName || 'Pengguna'}
                     referrerPolicy="no-referrer"
                     className="w-5 h-5 rounded-md object-cover object-center"
                   />
-                  <span>{profile.name}</span>
-                  <span className="text-[10px] font-semibold text-emerald-400">Admin</span>
+                  <span className="max-w-[120px] truncate">
+                    {isOwner ? profile.name : user.displayName || user.email?.split('@')[0] || 'Pengguna'}
+                  </span>
+                  <span
+                    className={`text-[10px] font-semibold ${
+                      isOwner || hasFullAccess ? 'text-emerald-400' : 'text-blue-400'
+                    }`}
+                  >
+                    {isOwner ? 'Admin' : hasFullAccess ? 'Full' : `${trialCredits}t`}
+                  </span>
                 </button>
 
                 {ownerMenuOpen && (
                   <div className="absolute right-0 mt-2 w-64 rounded-xl bg-[#141416] border border-zinc-800 shadow-2xl overflow-hidden z-50">
                     <div className="px-4 py-3 border-b border-zinc-800/80 space-y-1">
-                      <p className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-emerald-400">
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>Role: Admin Pemilik</span>
+                      <p
+                        className={`inline-flex items-center gap-1.5 text-[10px] font-semibold ${
+                          isOwner || hasFullAccess ? 'text-emerald-400' : 'text-blue-400'
+                        }`}
+                      >
+                        {isOwner ? (
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                        ) : (
+                          <UserCheck className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {isOwner
+                            ? 'Admin (Semua Skill & Fitur Gratis)'
+                            : hasFullAccess
+                            ? 'Full Akses 500k/bulan Aktif'
+                            : `Mode Gratis · ${trialCredits}/${FREE_TRIAL_INITIAL_CREDITS} Token`}
+                        </span>
                       </p>
                       <p className="text-xs font-semibold text-zinc-100 truncate">
-                        {profile.name}
+                        {isOwner ? profile.name : user.displayName || 'Member Web Aridop'}
                       </p>
                       <p className="text-[11px] text-zinc-400 truncate">
-                        {user?.email ?? OWNER_EMAIL}
+                        {user.email ?? OWNER_EMAIL}
                       </p>
                     </div>
                     <div className="p-1.5 space-y-0.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOwnerMenuOpen(false);
-                          setEditorOpen(true);
-                        }}
-                        className="w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800 transition-colors"
-                      >
-                        Edit Profil &amp; Tampilan
-                      </button>
+                      {isOwner ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOwnerMenuOpen(false);
+                            setEditorOpen(true);
+                          }}
+                          className="w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800 transition-colors"
+                        >
+                          Edit Profil &amp; Tampilan
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={handleViewCatalog}
+                          className="w-full text-left px-3 py-2 rounded-lg text-xs text-blue-300 hover:bg-zinc-800 transition-colors"
+                        >
+                          Beli Item / Full Akses ({purchasedSkills.length} item)
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -721,10 +976,13 @@ export default function App() {
                           setOwnerMenuOpen(false);
                           handleNavigate('files');
                         }}
-                        className="w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800 transition-colors flex items-center gap-2"
+                        className="w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800 transition-colors flex items-center justify-between gap-2"
                       >
-                        <Upload className="w-3.5 h-3.5 text-zinc-400" />
-                        <span>Upload &amp; Berkas</span>
+                        <span className="inline-flex items-center gap-2">
+                          <Upload className="w-3.5 h-3.5 text-zinc-400" />
+                          <span>Upload &amp; Berkas</span>
+                        </span>
+                        {!canUseFiles && <Lock className="w-3 h-3 text-amber-400 shrink-0" />}
                       </button>
                       <button
                         type="button"
@@ -768,10 +1026,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setLoginModalOpen(true)}
-                className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-200 transition-colors whitespace-nowrap shrink-0"
+                className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 transition-colors whitespace-nowrap shrink-0"
               >
-                <ShieldAlert className="w-3.5 h-3.5" />
-                <span>Bukan Admin</span>
+                <Lock className="w-3.5 h-3.5" />
+                <span>Verifikasi Email</span>
               </button>
             ) : (
               <button
@@ -798,18 +1056,25 @@ export default function App() {
         {/* Mobile navigation drawer */}
         {mobileMenuOpen && (
           <div className="md:hidden border-t border-zinc-800 bg-[#0A0A0B] px-6 py-4 space-y-1">
-            {NAV_ITEMS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleNavigate(item.id)}
-                className={`block w-full text-left py-2.5 text-sm font-medium transition-colors ${
-                  activeTab === item.id ? 'text-zinc-50' : 'text-zinc-400 hover:text-zinc-100'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
+            {NAV_ITEMS.map((item) => {
+              const lockedFeature =
+                (item.id === 'studio' && !canUseStudio) ||
+                (item.id === 'files' && !canUseFiles) ||
+                (item.id === 'gmail' && !canUseGmail);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleNavigate(item.id)}
+                  className={`w-full text-left py-2.5 text-sm font-medium inline-flex items-center justify-between transition-colors ${
+                    activeTab === item.id ? 'text-zinc-50' : 'text-zinc-400 hover:text-zinc-100'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  {lockedFeature && <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+                </button>
+              );
+            })}
 
             <div className="pt-3 mt-2 border-t border-zinc-800/80 space-y-2">
               <button
@@ -824,22 +1089,46 @@ export default function App() {
                 <span>Tampilan &amp; Bumi 3D</span>
               </button>
 
-              {isOwner ? (
+              {isVerifiedUser && user ? (
                 <>
-                  <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-400">
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>Admin: {user?.email ?? OWNER_EMAIL}</span>
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      setEditorOpen(true);
-                    }}
-                    className="block w-full text-left py-2 text-sm text-zinc-200 hover:text-white"
+                  <p
+                    className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${
+                      isOwner || hasFullAccess ? 'text-emerald-400' : 'text-blue-400'
+                    }`}
                   >
-                    Edit Profil &amp; Tampilan
-                  </button>
+                    {isOwner ? (
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                    ) : (
+                      <UserCheck className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {isOwner
+                        ? `Admin: ${user.email}`
+                        : hasFullAccess
+                        ? `Full Akses: ${user.email}`
+                        : `Mode Gratis (${trialCredits} Token): ${user.email}`}
+                    </span>
+                  </p>
+                  {isOwner ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        setEditorOpen(true);
+                      }}
+                      className="block w-full text-left py-2 text-sm text-zinc-200 hover:text-white"
+                    >
+                      Edit Profil &amp; Tampilan
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleViewCatalog}
+                      className="block w-full text-left py-2 text-sm text-blue-300 hover:text-blue-200"
+                    >
+                      Beli Item / Full Akses ({purchasedSkills.length} item)
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -868,10 +1157,10 @@ export default function App() {
                     setMobileMenuOpen(false);
                     setLoginModalOpen(true);
                   }}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-medium bg-rose-500/15 border border-rose-500/40 text-rose-200"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-medium bg-amber-500/15 border border-amber-500/40 text-amber-200"
                 >
-                  <ShieldAlert className="w-3.5 h-3.5" />
-                  <span>Status: Bukan Admin</span>
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Verifikasi Email Akun</span>
                 </button>
               ) : (
                 <button
@@ -984,7 +1273,7 @@ export default function App() {
               </div>
             </section>
 
-            {/* Role-Aware Skills & Non-Admin Catalog */}
+            {/* Role-Aware Skills & User Skill Catalog */}
             <section className="space-y-6 rounded-2xl bg-[#141416]/95 border border-zinc-800/80 p-6 md:p-8">
               <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-zinc-800/80 pb-5">
                 <div className="space-y-2 max-w-2xl">
@@ -993,115 +1282,295 @@ export default function App() {
                       <>
                         <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
                         <span className="text-emerald-300">
-                          Status Akun: Admin Pemilik — Akses Penuh Terbuka
+                          Status Akun: Admin — Semua Fitur, Skill &amp; Token Gratis Tanpa Batas
+                        </span>
+                      </>
+                    ) : isVerifiedUser && hasFullAccess ? (
+                      <>
+                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                        <span className="text-emerald-300">
+                          Full Akses Aktif s/d{' '}
+                          {new Date(fullAccessExpiresAtMs).toLocaleDateString('id-ID', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                          })}
+                        </span>
+                      </>
+                    ) : isVerifiedUser ? (
+                      <>
+                        <UserCheck className="w-3.5 h-3.5 text-blue-400" />
+                        <span className="text-blue-300">
+                          Mode Gratis ({trialCredits}/{FREE_TRIAL_INITIAL_CREDITS} Token · {FREE_TRIAL_COST_PER_QUESTION}/tanya) — Khusus Tes Skill 1 Python
                         </span>
                       </>
                     ) : (
                       <>
                         <Globe className="w-3.5 h-3.5 text-zinc-400" />
                         <span className="text-zinc-400">
-                          Status Akun: {user ? 'Bukan Admin' : 'Pengunjung'} · Akses &amp; Bahan Tersedia di Katalog
+                          Mode Gratis: 200 Token Tes Skill 1 Python (90 Kredit/Tanya) · Admin Gratis Penuh
                         </span>
                       </>
                     )}
                   </p>
                   <h2 className="font-serif text-2xl md:text-3xl font-medium text-zinc-50">
-                    Skill Coby di {profile.siteName}
+                    Skill &amp; Akses di {profile.siteName}
                   </h2>
                   <p className="text-sm text-zinc-400 leading-relaxed">
                     {isOwner
-                      ? `Seluruh modul pemrograman, manajemen berkas, Studio Game 3D, dan asisten Coby terbuka penuh untuk akun admin (${OWNER_EMAIL}).`
-                      : 'Pengunjung dan akun non-admin dapat memesan paket modul, blueprint Studio 3D, dan bahan pengembangan melalui katalog di bawah ini.'}
+                      ? `Seluruh 17 skill Coby, manajemen berkas, Gmail, dan Studio Game 3D aktif 100% gratis untuk akun Admin (${OWNER_EMAIL}) tanpa batas token.`
+                      : `Pengguna lain mendapat 200 token gratis hanya untuk mencoba Skill 1 (Python) dengan biaya ${FREE_TRIAL_COST_PER_QUESTION} kredit per pertanyaan. Fitur & skill lain terkunci — beli per item untuk membuka item tersebut saja, atau ambil Full Akses ${FULL_ACCESS_MONTHLY_PRICE}.`}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {isOwner && (
-                    <button
-                      type="button"
-                      onClick={() => handleNavigate('studio')}
-                      className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-700 transition-colors whitespace-nowrap"
-                    >
-                      <span>Buka Studio 3D</span>
-                    </button>
-                  )}
                   <button
                     type="button"
-                    onClick={() => setTerminalOpen(true)}
+                    onClick={() => handleNavigate('studio')}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-700 transition-colors whitespace-nowrap"
+                  >
+                    {!canUseStudio && <Lock className="w-3 h-3 text-amber-400" />}
+                    <span>Buka Studio 3D</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTerminalInitialSkill('python');
+                      setTerminalOpen(true);
+                    }}
                     className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${accent.button}`}
                   >
-                    {isOwner ? (
-                      <TerminalSquare className="w-3.5 h-3.5" />
-                    ) : (
-                      <Lock className="w-3.5 h-3.5" />
-                    )}
-                    <span>{isOwner ? 'Buka Terminal Coby' : 'Akses Admin'}</span>
+                    <TerminalSquare className="w-3.5 h-3.5" />
+                    <span>
+                      {isVerifiedUser ? 'Tes Python / Buka Coby' : 'Login & Tes Python (200 Token)'}
+                    </span>
                   </button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-5">
-                {COBY_SKILLS.filter((s) => s.id !== 'general').map((skill) => (
-                  <button
-                    key={skill.id}
-                    type="button"
-                    onClick={() => {
-                      setTerminalInitialSkill(skill.id);
-                      setTerminalOpen(true);
-                    }}
-                    className="space-y-1 text-left group"
-                  >
-                    <h3 className="text-sm font-semibold text-zinc-100 group-hover:text-white transition-colors">
-                      {skill.label}
-                    </h3>
-                    <p className="text-xs text-zinc-400 leading-relaxed">{skill.description}</p>
-                  </button>
-                ))}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {COBY_SKILLS.map((skill, index) => {
+                  const unlocked = isSkillUnlockedForUser(
+                    skill.id,
+                    isOwner,
+                    purchasedSkills,
+                    hasFullAccess
+                  );
+                  const unlimited = hasUnlimitedSkillAccess(
+                    skill.id,
+                    isOwner,
+                    purchasedSkills,
+                    hasFullAccess
+                  );
+                  const isTrialPython = !unlimited && skill.id === 'python';
+                  const statusText = isOwner
+                    ? 'Gratis (Admin)'
+                    : hasFullAccess
+                    ? 'Full Akses'
+                    : unlimited
+                    ? 'Dibeli · Aktif'
+                    : isTrialPython
+                    ? `Tes (${trialCredits} Token)`
+                    : skill.price ?? 'Beli';
+                  return (
+                    <div
+                      key={skill.id}
+                      className="rounded-xl bg-[#0A0A0B]/70 border border-zinc-800/80 p-4 flex flex-col justify-between gap-3"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-sm font-semibold text-zinc-100 inline-flex items-center gap-1.5">
+                            {!unlocked && <Lock className="w-3 h-3 text-amber-400 shrink-0" />}
+                            <span>
+                              {index + 1}. {skill.label}
+                            </span>
+                          </h3>
+                          <span
+                            className={`text-[11px] font-medium shrink-0 ${
+                              isOwner || unlimited
+                                ? 'text-emerald-400'
+                                : isTrialPython
+                                ? 'text-blue-400'
+                                : 'text-amber-300'
+                            }`}
+                          >
+                            {buyingSkillId === skill.id ? 'Memproses...' : statusText}
+                          </span>
+                        </div>
+                        <p className="text-xs text-zinc-400 leading-relaxed">{skill.description}</p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={buyingSkillId === skill.id}
+                          onClick={() => {
+                            if (unlocked) {
+                              setTerminalInitialSkill(skill.id);
+                              setTerminalOpen(true);
+                            } else {
+                              void handleBuySkill(skill.id, skill.price);
+                            }
+                          }}
+                          className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-colors disabled:opacity-60 ${
+                            unlocked
+                              ? 'bg-zinc-800 hover:bg-zinc-700 text-zinc-100'
+                              : accent.button
+                          }`}
+                        >
+                          {unlocked
+                            ? isTrialPython
+                              ? 'Tes di Terminal'
+                              : 'Buka di Coby'
+                            : `Beli (${skill.price ?? 'Buka'})`}
+                        </button>
+                        {isTrialPython && !isOwner && (
+                          <button
+                            type="button"
+                            disabled={buyingSkillId === 'python'}
+                            onClick={() => void handleBuySkill('python', skill.price)}
+                            className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-medium text-amber-200 transition-colors disabled:opacity-60"
+                          >
+                            Beli Unlimited ({skill.price})
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
 
               {!isOwner && (
-                <div id="katalog-bahan" className="pt-6 border-t border-zinc-800/80 space-y-4">
+                <div id="katalog-bahan" className="pt-6 border-t border-zinc-800/80 space-y-5">
+                  {/* Monthly Full Access Plan — Rp 500.000 / bulan */}
+                  <div className="rounded-2xl bg-gradient-to-br from-amber-500/10 via-[#0A0A0B] to-blue-500/10 border border-amber-500/35 p-5 md:p-6 flex flex-col md:flex-row md:items-center justify-between gap-5">
+                    <div className="space-y-2 max-w-2xl">
+                      <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>PAKET FULL AKSES BULANAN</span>
+                      </p>
+                      <h3 className="font-serif text-2xl text-zinc-50">
+                        Full Akses Semua Fitur &amp; Skill — {FULL_ACCESS_MONTHLY_PRICE}
+                      </h3>
+                      <p className="text-xs text-zinc-300 leading-relaxed">
+                        Membuka seluruh 17 skill Coby tanpa potongan kredit, fitur Upload &amp; Berkas, Studio Game 3D, dan Gmail Workspace selama 30 hari penuh.
+                      </p>
+                    </div>
+                    <div className="flex flex-col sm:flex-row md:flex-col items-stretch sm:items-center md:items-end gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={buyingSkillId === 'full_access' || hasFullAccess}
+                        onClick={() => void handleActivateFullAccess()}
+                        className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold transition-colors disabled:opacity-70 ${
+                          hasFullAccess
+                            ? 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-200'
+                            : 'bg-amber-500 hover:bg-amber-400 text-zinc-950'
+                        }`}
+                      >
+                        <span>
+                          {hasFullAccess
+                            ? 'Full Akses Aktif'
+                            : buyingSkillId === 'full_access'
+                            ? 'Mengaktifkan...'
+                            : `Aktifkan Full Akses (${FULL_ACCESS_MONTHLY_PRICE})`}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleOrderCatalogItem('Paket Full Akses Bulanan', FULL_ACCESS_MONTHLY_PRICE)
+                        }
+                        className="text-[11px] text-zinc-400 hover:text-zinc-200 underline underline-offset-4 text-center"
+                      >
+                        Konfirmasi Pembayaran ke Admin
+                      </button>
+                    </div>
+                  </div>
+
                   <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
                     <div className="space-y-1">
                       <h3 className="text-base font-semibold text-zinc-100">
-                        Katalog Bahan &amp; Akses (Non-Admin)
+                        Beli Item Satuan (Hanya Item Dibeli yang Terbuka)
                       </h3>
                       <p className="text-xs text-zinc-400">
-                        Seluruh paket modul, source code, dan aset Studio 3D dijual resmi melalui pemesanan langsung ke admin.
+                        Admin gratis seluruh akses. Pengguna lain yang membeli item satuan hanya membuka fitur atau skill yang dibeli tersebut.
                       </p>
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {STORE_CATALOG.map((item) => (
-                      <div
-                        key={item.id}
-                        className="rounded-xl bg-[#0A0A0B]/95 border border-zinc-800/80 p-5 flex flex-col justify-between gap-4"
-                      >
-                        <div className="space-y-2.5">
-                          <div className="flex items-center justify-between gap-3">
-                            <p className="text-[11px] font-medium text-zinc-400">{item.category}</p>
-                            <p className={`text-sm font-semibold tabular-nums ${accent.text}`}>
-                              {item.price}
-                            </p>
-                          </div>
-                          <h4 className="text-base font-semibold text-zinc-50">{item.title}</h4>
-                          <p className="text-xs text-zinc-400 leading-relaxed">{item.summary}</p>
-                          <ul className="space-y-1 text-xs text-zinc-400 list-disc list-inside pt-1">
-                            {item.highlights.map((h) => (
-                              <li key={h}>{h}</li>
-                            ))}
-                          </ul>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleOrderCatalogItem(item.title, item.price)}
-                          className={`self-start inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${accent.button}`}
+                    {STORE_CATALOG.map((item) => {
+                      const targetId = item.skillId;
+                      const alreadyUnlocked = targetId
+                        ? targetId === 'files' || targetId === 'gmail'
+                          ? hasFullAccess || purchasedSkills.includes(targetId)
+                          : hasUnlimitedSkillAccess(targetId, isOwner, purchasedSkills, hasFullAccess)
+                        : false;
+                      return (
+                        <div
+                          key={item.id}
+                          className="rounded-xl bg-[#0A0A0B]/95 border border-zinc-800/80 p-5 flex flex-col justify-between gap-4"
                         >
-                          <span>Pesan / Tanya Admin</span>
-                          <ChevronRight className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
+                          <div className="space-y-2.5">
+                            <div className="flex items-center justify-between gap-3">
+                              <p className="text-[11px] font-medium text-zinc-400">
+                                {item.category}
+                              </p>
+                              <p className={`text-sm font-semibold tabular-nums ${accent.text}`}>
+                                {alreadyUnlocked ? 'Sudah Aktif' : item.price}
+                              </p>
+                            </div>
+                            <h4 className="text-base font-semibold text-zinc-50">{item.title}</h4>
+                            <p className="text-xs text-zinc-400 leading-relaxed">{item.summary}</p>
+                            <ul className="space-y-1 text-xs text-zinc-400 list-disc list-inside pt-1">
+                              {item.highlights.map((h) => (
+                                <li key={h}>{h}</li>
+                              ))}
+                            </ul>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {targetId && (
+                              <button
+                                type="button"
+                                disabled={buyingSkillId === targetId}
+                                onClick={() => {
+                                  if (alreadyUnlocked) {
+                                    if (targetId === 'files') {
+                                      handleNavigate('files');
+                                    } else if (targetId === 'gmail') {
+                                      handleNavigate('gmail');
+                                    } else if (targetId === 'gamedev') {
+                                      handleNavigate('studio');
+                                    } else {
+                                      setTerminalInitialSkill(targetId);
+                                      setTerminalOpen(true);
+                                    }
+                                  } else {
+                                    void handleBuySkill(targetId, item.price);
+                                  }
+                                }}
+                                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors disabled:opacity-60 ${accent.button}`}
+                              >
+                                <span>
+                                  {alreadyUnlocked
+                                    ? 'Buka Item'
+                                    : buyingSkillId === targetId
+                                    ? 'Mengaktifkan...'
+                                    : 'Beli & Buka Item Ini'}
+                                </span>
+                                <ChevronRight className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleOrderCatalogItem(item.title, item.price)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 transition-colors"
+                            >
+                              <span>Tanya Admin</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -1383,9 +1852,9 @@ export default function App() {
           </section>
         )}
 
-        {/* BERKAS / UPLOAD (Owner-only unlock) */}
+        {/* BERKAS / UPLOAD (Locked in Free Mode; unlocked via Admin, Full Access 500k/mo, or Paket Berkas) */}
         {activeTab === 'files' &&
-          (isOwner ? (
+          (canUseFiles ? (
             <FileVault
               files={files}
               cvFileId={profile.cvFileId}
@@ -1399,57 +1868,205 @@ export default function App() {
           ) : (
             <section className="max-w-lg mx-auto rounded-2xl bg-[#141416] border border-zinc-800/80 p-8 md:p-10 text-center space-y-5">
               <div className="mx-auto w-12 h-12 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center">
-                <Lock className={`w-5 h-5 ${user ? 'text-rose-400' : 'text-zinc-200'}`} />
+                <Lock className="w-5 h-5 text-amber-400" />
               </div>
               <div className="space-y-2">
                 <h1 className="font-serif text-2xl text-zinc-50">
-                  {user ? 'Akses Berkas Ditolak' : 'Unggah & Berkas Khusus Pemilik'}
+                  {!user
+                    ? 'Masuk untuk Mengakses Berkas'
+                    : !user.emailVerified
+                    ? 'Verifikasi Email Akun Anda'
+                    : 'Fitur Upload & Berkas Terkunci'}
                 </h1>
                 <p className="text-xs text-zinc-400 leading-relaxed">
-                  {user
-                    ? `Akun ${user.email} terdeteksi sebagai Bukan Admin. Fitur kelola berkas hanya untuk admin (${OWNER_EMAIL}), atau pesan paket bahan melalui katalog.`
-                    : `Fitur unggah berkas, pengelolaan CV, dan arsip penuh khusus untuk admin (${OWNER_EMAIL}). Pengunjung dapat melihat bahan yang dijual di Katalog Bahan.`}
+                  {!user || !user.emailVerified
+                    ? 'Mode gratis memberi 200 token hanya untuk tes Skill 1 Python (90 kredit/tanya). Fitur Berkas terkunci kecuali membeli item ini atau Full Akses.'
+                    : 'Mode gratis tidak memberi hak mencoba Upload & Berkas. Beli item Berkas untuk membuka fitur ini saja, atau aktifkan Full Akses bulanan.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2">
-                {user ? (
-                  <button
-                    type="button"
-                    onClick={() => void handleSignOut()}
-                    className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-zinc-100"
-                  >
-                    Keluar &amp; Ganti Akun
-                  </button>
-                ) : (
+                {!isVerifiedUser ? (
                   <button
                     type="button"
                     onClick={() => setLoginModalOpen(true)}
                     className={`px-5 py-2.5 rounded-lg text-xs font-semibold transition-colors ${accent.button}`}
                   >
-                    Login Admin
+                    {user ? 'Cek Status Akun' : 'Login Google'}
                   </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={buyingSkillId === 'files'}
+                      onClick={() => void handleBuySkill('files', 'Rp 100.000')}
+                      className={`px-4 py-2.5 rounded-lg text-xs font-semibold transition-colors disabled:opacity-60 ${accent.button}`}
+                    >
+                      {buyingSkillId === 'files'
+                        ? 'Mengaktifkan...'
+                        : 'Beli Item Berkas (Rp 100.000)'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={buyingSkillId === 'full_access'}
+                      onClick={() => void handleActivateFullAccess()}
+                      className="px-4 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-zinc-950 transition-colors disabled:opacity-60"
+                    >
+                      Full Akses ({FULL_ACCESS_MONTHLY_PRICE})
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
                   onClick={handleViewCatalog}
                   className="px-4 py-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200"
                 >
-                  Lihat Katalog Bahan
+                  Lihat Katalog
                 </button>
               </div>
             </section>
           ))}
 
-        {/* STUDIO GAME 3D */}
-        {activeTab === 'studio' && (
-          <GameStudio3D
-            accentButtonClass={accent.button}
-            isOwner={isOwner}
-            onViewCatalog={handleViewCatalog}
-            onLoginClick={() => setLoginModalOpen(true)}
-            onNotify={notify}
-          />
-        )}
+        {/* STUDIO GAME 3D (Locked in Free Mode; unlocked via Admin, Full Access 500k/mo, or Paket Studio 3D) */}
+        {activeTab === 'studio' &&
+          (canUseStudio ? (
+            <GameStudio3D
+              accentButtonClass={accent.button}
+              isOwner={isOwner}
+              isSignedIn={isVerifiedUser}
+              onViewCatalog={handleViewCatalog}
+              onLoginClick={() => setLoginModalOpen(true)}
+              onNotify={notify}
+            />
+          ) : (
+            <section className="max-w-lg mx-auto rounded-2xl bg-[#141416] border border-zinc-800/80 p-8 md:p-10 text-center space-y-5">
+              <div className="mx-auto w-12 h-12 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center">
+                <Lock className="w-5 h-5 text-amber-400" />
+              </div>
+              <div className="space-y-2">
+                <h1 className="font-serif text-2xl text-zinc-50">
+                  {!user
+                    ? 'Masuk untuk Studio Game 3D'
+                    : !user.emailVerified
+                    ? 'Verifikasi Email Akun Anda'
+                    : 'Studio Game 3D Terkunci'}
+                </h1>
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  Mode gratis memberi 200 token hanya untuk tes Skill 1 Python (90 kredit/tanya). Studio Game 3D terkunci untuk pengguna lain kecuali membeli Paket Studio 3D atau Full Akses ({FULL_ACCESS_MONTHLY_PRICE}).
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {!isVerifiedUser ? (
+                  <button
+                    type="button"
+                    onClick={() => setLoginModalOpen(true)}
+                    className={`px-5 py-2.5 rounded-lg text-xs font-semibold transition-colors ${accent.button}`}
+                  >
+                    {user ? 'Cek Status Akun' : 'Login Google'}
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={buyingSkillId === 'gamedev'}
+                      onClick={() => void handleBuySkill('gamedev', 'Rp 250.000')}
+                      className={`px-4 py-2.5 rounded-lg text-xs font-semibold transition-colors disabled:opacity-60 ${accent.button}`}
+                    >
+                      {buyingSkillId === 'gamedev'
+                        ? 'Mengaktifkan...'
+                        : 'Beli Studio 3D (Rp 250.000)'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={buyingSkillId === 'full_access'}
+                      onClick={() => void handleActivateFullAccess()}
+                      className="px-4 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-zinc-950 transition-colors disabled:opacity-60"
+                    >
+                      Full Akses ({FULL_ACCESS_MONTHLY_PRICE})
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={handleViewCatalog}
+                  className="px-4 py-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200"
+                >
+                  Lihat Katalog
+                </button>
+              </div>
+            </section>
+          ))}
+
+        {/* GMAIL (Locked in Free Mode; unlocked via Admin, Full Access 500k/mo, or Paket Gmail) */}
+        {activeTab === 'gmail' &&
+          (canUseGmail ? (
+            <GmailPanel
+              user={user}
+              authReady={authReady}
+              gmailToken={gmailToken}
+              signingIn={signingIn}
+              accentButtonClass={accent.button}
+              onConnectGmail={handleSignIn}
+              onOpenApkLoginModal={() => setLoginModalOpen(true)}
+              onNotify={notify}
+            />
+          ) : (
+            <section className="max-w-lg mx-auto rounded-2xl bg-[#141416] border border-zinc-800/80 p-8 md:p-10 text-center space-y-5">
+              <div className="mx-auto w-12 h-12 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center">
+                <Lock className="w-5 h-5 text-amber-400" />
+              </div>
+              <div className="space-y-2">
+                <h1 className="font-serif text-2xl text-zinc-50">
+                  {!user
+                    ? 'Masuk untuk Integrasi Gmail'
+                    : !user.emailVerified
+                    ? 'Verifikasi Email Akun Anda'
+                    : 'Fitur Gmail Workspace Terkunci'}
+                </h1>
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  Mode gratis memberi 200 token hanya untuk tes Skill 1 Python (90 kredit/tanya). Fitur Gmail Workspace terkunci kecuali membeli item Gmail atau Full Akses ({FULL_ACCESS_MONTHLY_PRICE}).
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {!isVerifiedUser ? (
+                  <button
+                    type="button"
+                    onClick={() => setLoginModalOpen(true)}
+                    className={`px-5 py-2.5 rounded-lg text-xs font-semibold transition-colors ${accent.button}`}
+                  >
+                    {user ? 'Cek Status Akun' : 'Login Google'}
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={buyingSkillId === 'gmail'}
+                      onClick={() => void handleBuySkill('gmail', 'Rp 125.000')}
+                      className={`px-4 py-2.5 rounded-lg text-xs font-semibold transition-colors disabled:opacity-60 ${accent.button}`}
+                    >
+                      {buyingSkillId === 'gmail'
+                        ? 'Mengaktifkan...'
+                        : 'Beli Item Gmail (Rp 125.000)'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={buyingSkillId === 'full_access'}
+                      onClick={() => void handleActivateFullAccess()}
+                      className="px-4 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-zinc-950 transition-colors disabled:opacity-60"
+                    >
+                      Full Akses ({FULL_ACCESS_MONTHLY_PRICE})
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={handleViewCatalog}
+                  className="px-4 py-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200"
+                >
+                  Lihat Katalog
+                </button>
+              </div>
+            </section>
+          ))}
 
         {/* KONTAK */}
         {activeTab === 'contact' && (
@@ -1553,12 +2170,16 @@ export default function App() {
         )}
       </main>
 
-      {/* Footer with original 4 social links & discreet hidden console trigger */}
+      {/* Footer with Instagram & Telegram social links & discreet hidden console trigger */}
       <footer className="border-t border-zinc-800/80 mt-auto">
         <div className="max-w-6xl mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-6">
           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-6 text-xs text-zinc-400">
             <a
-              href={profile.socials.instagram}
+              href={
+                /^https?:\/\//i.test(profile.socials.instagram)
+                  ? profile.socials.instagram
+                  : `https://${profile.socials.instagram}`
+              }
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-2 hover:text-zinc-100 transition-colors"
@@ -1567,25 +2188,11 @@ export default function App() {
               <span>Instagram</span>
             </a>
             <a
-              href={profile.socials.facebook}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-2 hover:text-zinc-100 transition-colors"
-            >
-              <Facebook className="w-4 h-4" />
-              <span>Facebook</span>
-            </a>
-            <a
-              href={profile.socials.twitter}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-2 hover:text-zinc-100 transition-colors"
-            >
-              <Twitter className="w-4 h-4" />
-              <span>Twitter</span>
-            </a>
-            <a
-              href={profile.socials.telegram}
+              href={
+                /^https?:\/\//i.test(profile.socials.telegram)
+                  ? profile.socials.telegram
+                  : `https://${profile.socials.telegram}`
+              }
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-2 hover:text-zinc-100 transition-colors"
@@ -1960,7 +2567,7 @@ export default function App() {
         />
       )}
 
-      {/* Owner-Gated Terminal & Coby Skills */}
+      {/* Terminal & Coby Skills */}
       <HiddenTerminal
         open={terminalOpen}
         initialSkill={terminalInitialSkill}
@@ -1968,6 +2575,20 @@ export default function App() {
         user={user}
         authReady={authReady}
         isOwner={isOwner}
+        purchasedSkills={purchasedSkills}
+        hasFullAccess={hasFullAccess}
+        trialCredits={trialCredits}
+        onConsumeTrialCredits={handleConsumeTrialCredits}
+        onBuySkill={(skillId, priceLabel) => {
+          void handleBuySkill(skillId, priceLabel);
+        }}
+        onActivateFullAccess={() => {
+          void handleActivateFullAccess();
+        }}
+        onOpenCatalog={() => {
+          setTerminalOpen(false);
+          handleViewCatalog();
+        }}
         onSignIn={handleSignIn}
         onSignOut={handleSignOut}
         profile={profile}
@@ -1982,7 +2603,7 @@ export default function App() {
         onNotify={notify}
       />
 
-      {/* Dedicated Owner Login Modal */}
+      {/* Dedicated Universal Login Modal */}
       {loginModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
@@ -2002,9 +2623,11 @@ export default function App() {
                 />
                 <div>
                   <h2 className="font-serif text-xl text-zinc-50 leading-tight">
-                    Login Khusus Pemilik
+                    Masuk ke {profile.siteName}
                   </h2>
-                  <p className="text-xs text-zinc-400 mt-0.5">{profile.siteName}</p>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Semua Pengguna Google &amp; Admin
+                  </p>
                 </div>
               </div>
               <button
@@ -2018,11 +2641,13 @@ export default function App() {
             </div>
 
             <div className="rounded-xl bg-[#0A0A0B] border border-zinc-800/80 p-3.5 space-y-1">
-              <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Akses pemilik terverifikasi</span>
+              <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-blue-300">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Mode Gratis: 200 token tes Python (90 kredit/tanya)</span>
               </p>
-              <p className="text-xs font-mono text-zinc-200 break-all">{OWNER_EMAIL}</p>
+              <p className="text-[11px] text-zinc-400 leading-relaxed">
+                Fitur lain terkunci (buka satuan atau Full Akses {FULL_ACCESS_MONTHLY_PRICE}). Admin (<span className="font-mono text-zinc-200">{OWNER_EMAIL}</span>) gratis penuh tanpa batas.
+              </p>
             </div>
 
             <OwnerLoginForm
@@ -2037,7 +2662,12 @@ export default function App() {
               onEmailSuccess={(signedUser) => {
                 if (isVerifiedOwner(signedUser)) {
                   setLoginModalOpen(false);
-                  notify('Berhasil masuk sebagai Admin Web Aridop. Semua fitur terbuka.');
+                  notify('Berhasil masuk sebagai Admin Web Aridop. Semua fitur & skill gratis.');
+                } else if (signedUser.emailVerified) {
+                  setLoginModalOpen(false);
+                  notify(
+                    `Berhasil masuk sebagai ${signedUser.email ?? 'Pengguna'}. Mode Gratis: 200 token tes Python aktif.`
+                  );
                 }
               }}
               onNotify={notify}
@@ -2073,7 +2703,7 @@ export default function App() {
                   Hubungkan Login Google ke APK
                 </h2>
                 <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
-                  Masuk dengan Google di browser ini agar aman dari blokir WebView APK, lalu kirim atau salin kodenya ke aplikasi Android.
+                  Masuk dengan akun Google apa saja (Pengguna atau Admin) di browser ini, lalu ketuk Buka Kembali di APK atau salin kodenya.
                 </p>
               </div>
               <button
@@ -2101,7 +2731,7 @@ export default function App() {
                     : 'Login Google untuk APK'}
                 </button>
                 <p className="text-[11px] text-zinc-500 leading-relaxed">
-                  Gunakan akun pemilik <span className="font-mono text-zinc-300">{OWNER_EMAIL}</span> untuk membuka akses penuh di APK.
+                  Berlaku untuk semua akun Google. Akun <span className="font-mono text-zinc-300">{OWNER_EMAIL}</span> otomatis mendapat akses Admin penuh gratis.
                 </p>
               </div>
             ) : (

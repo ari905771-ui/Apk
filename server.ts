@@ -62,6 +62,8 @@ const ALLOWED_TYPES = new Set(['bio', 'blog', 'project', 'terminal']);
 const SKILL_INSTRUCTIONS: Record<string, string> = {
   general:
     'Fokus sebagai asisten Coby serbaguna untuk workspace Web Aridop: membantu penulisan, pengelolaan konten portofolio, merangkum berkas, pengembangan web/mobile, serta perancangan game 3D (karakter, musuh, level, fisika) di Studio Game 3D.',
+  secdef:
+    'Aktifkan skill Keamanan Siber & Audit Defensif (Hecking Etis / CTF / OWASP): bantu pengerasan keamanan aplikasi web & Android APK, audit kode defensif, pencegahan SQLi/XSS/IDOR, analisis header keamanan, serta latihan CTF di lab milik sendiri. Tolak tegas permintaan peretasan, eksploitasi, atau serangan ke sistem/akun/situs pihak lain.',
   python:
     'Aktifkan skill Python ahli: tulis kode Python 3 modern yang bersih (PEP 8, type hints), jelaskan singkat cara menjalankan, dan tangani edge case. Sertakan contoh output bila relevan.',
   java:
@@ -94,51 +96,61 @@ const SKILL_INSTRUCTIONS: Record<string, string> = {
     'Aktifkan skill Code Review & Keamanan Defensif ahli: tinjau kualitas kode, keterbacaan, performa, serta berikan saran perbaikan keamanan defensif yang konkret.',
 };
 
-async function verifyOwnerRequest(
+interface VerifiedUserInfo {
+  uid: string;
+  email: string;
+  isOwner: boolean;
+}
+
+async function verifySignedInUser(
   req: express.Request,
   res: express.Response
-): Promise<boolean> {
+): Promise<VerifiedUserInfo | null> {
   if (!adminAuth) {
     res.status(500).json({ error: 'Konfigurasi autentikasi server belum siap.' });
-    return false;
+    return null;
   }
 
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer ')) {
     res.status(401).json({
-      error: 'Akses khusus pemilik. Silakan masuk dengan akun Google pemilik terlebih dahulu.',
+      error: 'Silakan masuk dengan akun Google terlebih dahulu untuk memakai Coby.',
     });
-    return false;
+    return null;
   }
 
   const idToken = header.slice('Bearer '.length).trim();
   if (!idToken) {
     res.status(401).json({ error: 'Token autentikasi kosong.' });
-    return false;
+    return null;
   }
 
   try {
     const decoded = await adminAuth.verifyIdToken(idToken);
     const email = (decoded.email ?? '').toLowerCase();
-    if (decoded.email_verified !== true || email !== OWNER_EMAIL.toLowerCase()) {
+    if (decoded.email_verified !== true) {
       res.status(403).json({
-        error: 'Akses ditolak. Fitur Coby dan seluruh skill hanya untuk akun pemilik Web Aridop.',
+        error: 'Email akun Anda belum terverifikasi. Verifikasi email terlebih dahulu.',
       });
-      return false;
+      return null;
     }
-    return true;
+    return {
+      uid: decoded.uid,
+      email,
+      isOwner: email === OWNER_EMAIL.toLowerCase(),
+    };
   } catch {
     res.status(401).json({
       error: 'Sesi masuk tidak valid atau kedaluwarsa. Silakan masuk ulang.',
     });
-    return false;
+    return null;
   }
 }
 
 const FREE_TEXT_MODELS = [
-  'gemini-helium',
   'gemini-3.5-flash-lite',
   'gemini-4-hydrogen',
+  'gemini-helium',
 ] as const;
 
 interface CopilotTurn {
@@ -192,9 +204,10 @@ async function generateWithFallback(
         return interaction.output_text?.trim() ?? '';
       } catch (err) {
         lastError = err;
-        if (isRateLimitError(err)) {
+        const status = getErrorStatus(err);
+        if (isRateLimitError(err) || status === 404) {
           console.warn(
-            `Gemini rate limit on ${model}; rotating to next free fallback model.`
+            `Gemini fallback triggered on ${model} (status ${status ?? 'rate-limit'}); trying next model.`
           );
           break;
         }
@@ -210,9 +223,9 @@ async function generateWithFallback(
   throw lastError;
 }
 
-app.post('/api/ai/generate', async (req, res) => {
-  const allowed = await verifyOwnerRequest(req, res);
-  if (!allowed) return;
+app.post(['/api/ai/generate', '/api/ai/generate/', '/api/coby'], async (req, res) => {
+  const verifiedUser = await verifySignedInUser(req, res);
+  if (!verifiedUser) return;
 
   try {
     const rawPrompt = req.body?.prompt;
@@ -220,6 +233,13 @@ app.post('/api/ai/generate', async (req, res) => {
     const rawSkill = typeof req.body?.skill === 'string' ? req.body.skill.toLowerCase() : 'general';
     const rawContext = typeof req.body?.context === 'string' ? req.body.context : '';
     const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
+
+    const type = ALLOWED_TYPES.has(rawType) ? rawType : 'terminal';
+    if (type !== 'terminal' && !verifiedUser.isOwner) {
+      return res.status(403).json({
+        error: 'Hanya akun admin yang dapat mengubah draf profil atau blog situs.',
+      });
+    }
 
     if (typeof rawPrompt !== 'string' || !rawPrompt.trim()) {
       return res.status(400).json({ error: 'Prompt wajib diisi.' });
@@ -241,7 +261,6 @@ app.post('/api/ai/generate', async (req, res) => {
       )
       .filter((item: CopilotTurn) => item.text.length > 0);
 
-    const type = ALLOWED_TYPES.has(rawType) ? rawType : 'terminal';
     const skillGuide = SKILL_INSTRUCTIONS[rawSkill] ?? SKILL_INSTRUCTIONS.general;
 
     if (!ai) {
@@ -250,7 +269,7 @@ app.post('/api/ai/generate', async (req, res) => {
       });
     }
 
-    let systemInstruction = `Anda adalah Coby Copilot, asisten AI coding & workspace pribadi milik pemilik Web Aridop (${OWNER_EMAIL}). Anda mendukung penuh penulisan kode lengkap, arsitektur aplikasi, build Android (Android 10 hingga 17+ / API 29-37), pengembangan game 3D (karakter, musuh/AI, level, fisika, Three.js, Unity, Godot), serta debugging. Jawab dalam Bahasa Indonesia yang jelas, lengkap, dan langsung siap dipakai. ${skillGuide} Tolak permintaan yang berkaitan dengan peretasan, eksploitasi, atau akses tidak sah ke sistem atau situs web lain.`;
+    let systemInstruction = `Anda adalah Coby Copilot, asisten AI coding, keamanan defensif, dan workspace Web Aridop (aktif untuk ${verifiedUser.email}). Anda mendukung penuh penulisan kode lengkap, arsitektur aplikasi, build Android (Android 10 hingga 17+ / API 29-37), pengembangan game 3D (Three.js, Unity, Godot), debugging, serta keamanan defensif/CTF etis. Jawab dalam Bahasa Indonesia yang jelas, lengkap, dan langsung siap dipakai. ${skillGuide} Tolak permintaan yang berkaitan dengan peretasan, eksploitasi, atau akses tidak sah ke sistem atau situs web lain.`;
 
     if (type === 'bio') {
       systemInstruction =
@@ -293,6 +312,10 @@ app.post('/api/ai/generate', async (req, res) => {
     }
     res.status(500).json({ error: message || 'Gagal memproses permintaan Coby.' });
   }
+});
+
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
 });
 
 async function startServer() {
