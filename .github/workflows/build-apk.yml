@@ -35,7 +35,7 @@ jobs:
           node-version: '22'
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm install --legacy-peer-deps --no-audit --no-fund
 
       - name: TypeScript & Security Rules Check
         run: |
@@ -103,7 +103,7 @@ jobs:
 
       - name: Install dependencies & build web assets
         run: |
-          npm install --no-audit --no-fund
+          npm install --legacy-peer-deps --no-audit --no-fund
           npm run build
 
       - name: Prepare Android project (minSdk 29 / targetSdk up to 36+) & sync assets
@@ -135,6 +135,13 @@ jobs:
               .replace(/compileSdkVersion\s*=\s*\d+/g, "compileSdkVersion = " + maxApi)
               .replace(/targetSdkVersion\s*=\s*\d+/g, "targetSdkVersion = " + maxApi);
             fs.writeFileSync(varsPath, content);
+
+            const propsPath = path.resolve("android/gradle.properties");
+            let props = fs.existsSync(propsPath) ? fs.readFileSync(propsPath, "utf8") : "";
+            if (!props.includes("android.suppressUnsupportedCompileSdk")) {
+              props += "\nandroid.suppressUnsupportedCompileSdk=36,37\n";
+              fs.writeFileSync(propsPath, props);
+            }
             console.log("Configured Android SDK:", { minSdkVersion: 29, compileSdkVersion: maxApi, targetSdkVersion: maxApi });
           '
           npx cap sync android
@@ -167,6 +174,7 @@ jobs:
           git add -f public/web-aridop.apk
           if ! git diff --cached --quiet; then
             git commit -m "chore: update public/web-aridop.apk [skip ci]"
+            git pull --rebase origin "${GITHUB_REF_NAME}" || true
             git push
           fi
 

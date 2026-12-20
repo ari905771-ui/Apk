@@ -53,6 +53,12 @@ node -e '
     .replace(/compileSdkVersion\s*=\s*\d+/g, "compileSdkVersion = " + maxApi)
     .replace(/targetSdkVersion\s*=\s*\d+/g, "targetSdkVersion = " + maxApi);
   fs.writeFileSync(varsPath, content);
+  const propsPath = path.resolve("android/gradle.properties");
+  let props = fs.existsSync(propsPath) ? fs.readFileSync(propsPath, "utf8") : "";
+  if (!props.includes("android.suppressUnsupportedCompileSdk")) {
+    props += "\nandroid.suppressUnsupportedCompileSdk=36,37\n";
+    fs.writeFileSync(propsPath, props);
+  }
   console.log("Android SDK:", { minSdkVersion: 29, compileSdkVersion: maxApi, targetSdkVersion: maxApi });
 '
 
