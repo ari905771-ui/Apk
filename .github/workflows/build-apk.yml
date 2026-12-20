@@ -80,13 +80,16 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Accept Licenses & Install Newest Android SDK (up to API 37)
+      - name: Accept Licenses & Install Required Android SDKs (API 29 - 37)
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
           if command -v sdkmanager >/dev/null 2>&1; then
             yes | sdkmanager --licenses >/dev/null 2>&1 || true
             AVAILABLE=$(sdkmanager --list 2>/dev/null || true)
-            if echo "$AVAILABLE" | grep -q "platforms;android-37"; then
+            sdkmanager "platform-tools" "platforms;android-29" >/dev/null 2>&1 || true
+            if echo "$AVAILABLE" | grep -q "platforms;android-37.0"; then
+              sdkmanager "platforms;android-37.0" "build-tools;37.0.0" >/dev/null 2>&1 || true
+            elif echo "$AVAILABLE" | grep -q "platforms;android-37"; then
               sdkmanager "platforms;android-37" "build-tools;37.0.0" >/dev/null 2>&1 || true
             fi
             if echo "$AVAILABLE" | grep -q "platforms;android-36"; then
@@ -98,31 +101,32 @@ jobs:
           fi
           ls -la "$SDK_ROOT/platforms" || true
 
-      - name: Install web dependencies & build
+      - name: Install dependencies & build web assets
         run: |
           npm install --no-audit --no-fund
           npm run build
 
-      - name: Install Capacitor 7 CLI & Android runtime
-        run: npm install --no-save @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
-
-      - name: Generate Android project (Android 10 minSdk 29 to 17+) & sync assets
+      - name: Prepare Android project (minSdk 29 / targetSdk up to 36+) & sync assets
         run: |
-          rm -rf android
-          npx cap add android
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
           node -e '
             const fs = require("fs");
             const path = require("path");
             const sdkRoot = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || "";
+            if (sdkRoot) {
+              fs.writeFileSync("android/local.properties", "sdk.dir=" + sdkRoot.replace(/\\/g, "/") + "\n");
+            }
             const platformsDir = sdkRoot ? path.join(sdkRoot, "platforms") : "";
             let maxApi = 35;
             if (platformsDir && fs.existsSync(platformsDir)) {
               const nums = fs.readdirSync(platformsDir)
-                .map((d) => /^android-(\d+)$/.exec(d))
+                .map((d) => /^android-(\d+)/.exec(d))
                 .filter(Boolean)
                 .map((m) => Number(m[1]))
                 .filter((n) => n >= 35 && n <= 38);
-              if (nums.length > 0) maxApi = Math.max(...nums);
+              if (nums.length > 0) maxApi = Math.min(36, Math.max(...nums));
             }
             const varsPath = path.resolve("android/variables.gradle");
             let content = fs.readFileSync(varsPath, "utf8");

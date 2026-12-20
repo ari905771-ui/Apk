@@ -9,33 +9,42 @@ if ! command -v java >/dev/null 2>&1; then
   exit 1
 fi
 
-if [ -z "${ANDROID_HOME:-}" ] && [ -z "${ANDROID_SDK_ROOT:-}" ]; then
+SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+if [ -z "$SDK_ROOT" ]; then
   echo "Error: ANDROID_HOME / ANDROID_SDK_ROOT belum dikonfigurasi."
   exit 1
+fi
+
+if command -v sdkmanager >/dev/null 2>&1; then
+  yes | sdkmanager --licenses >/dev/null 2>&1 || true
+  sdkmanager "platform-tools" "platforms;android-29" "platforms;android-36" "build-tools;36.0.0" >/dev/null 2>&1 || true
 fi
 
 echo "1) Verifikasi TypeScript & membangun web app (Vite)..."
 npm run lint
 npm run build
 
-echo "2) Menyiapkan Capacitor 7 Android (Android 10 - 17+)..."
-npm install --no-save @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
-rm -rf android
-npx cap add android
+echo "2) Menyiapkan proyek Android Capacitor (Android 10 - 17+)..."
+if [ ! -d "android" ]; then
+  npx cap add android
+fi
 
 node -e '
   const fs = require("fs");
   const path = require("path");
   const sdkRoot = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || "";
+  if (sdkRoot) {
+    fs.writeFileSync("android/local.properties", "sdk.dir=" + sdkRoot.replace(/\\/g, "/") + "\n");
+  }
   const platformsDir = sdkRoot ? path.join(sdkRoot, "platforms") : "";
   let maxApi = 35;
   if (platformsDir && fs.existsSync(platformsDir)) {
     const nums = fs.readdirSync(platformsDir)
-      .map((d) => /^android-(\d+)$/.exec(d))
+      .map((d) => /^android-(\d+)/.exec(d))
       .filter(Boolean)
       .map((m) => Number(m[1]))
       .filter((n) => n >= 35 && n <= 38);
-    if (nums.length > 0) maxApi = Math.max(...nums);
+    if (nums.length > 0) maxApi = Math.min(36, Math.max(...nums));
   }
   const varsPath = path.resolve("android/variables.gradle");
   let content = fs.readFileSync(varsPath, "utf8");
@@ -50,7 +59,8 @@ node -e '
 npx cap sync android
 
 echo "3) Mengompilasi APK Android (debug)..."
-(cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon)
+chmod +x android/gradlew
+./android/gradlew -p android assembleDebug --no-daemon
 
 echo "4) Menyalin APK ke public/web-aridop.apk..."
 mkdir -p public
