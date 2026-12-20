@@ -153,7 +153,50 @@ export async function compressImageIfNeeded(
   });
 }
 
+function isWebViewDownloadContext(): boolean {
+  if (typeof window === 'undefined') return false;
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  return (
+    Boolean(window.Capacitor?.isNativePlatform?.()) ||
+    window.location.protocol === 'capacitor:' ||
+    window.location.protocol === 'file:' ||
+    window.location.hostname === 'appassets.androidplatform.net' ||
+    (/Android/i.test(ua) && /\bwv\b/i.test(ua))
+  );
+}
+
 export function triggerDownload(dataUrl: string, filename: string): void {
+  if (isWebViewDownloadContext() && dataUrl.startsWith('blob:')) {
+    void fetch(dataUrl)
+      .then((res) => res.blob())
+      .then(
+        (blob) =>
+          new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(new Error('read failed'));
+            reader.readAsDataURL(blob);
+          })
+      )
+      .then((resolvedDataUrl) => {
+        const a = document.createElement('a');
+        a.href = resolvedDataUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      })
+      .catch(() => {
+        const a = document.createElement('a');
+        a.href = dataUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      });
+    return;
+  }
+
   const a = document.createElement('a');
   a.href = dataUrl;
   a.download = filename;
@@ -163,7 +206,13 @@ export function triggerDownload(dataUrl: string, filename: string): void {
 }
 
 export function downloadJson(data: unknown, filename: string): void {
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const jsonText = JSON.stringify(data, null, 2);
+  if (isWebViewDownloadContext()) {
+    const encoded = btoa(unescape(encodeURIComponent(jsonText)));
+    triggerDownload(`data:application/json;base64,${encoded}`, filename);
+    return;
+  }
+  const blob = new Blob([jsonText], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   triggerDownload(url, filename);
   setTimeout(() => URL.revokeObjectURL(url), 1000);

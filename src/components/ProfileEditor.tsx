@@ -3,6 +3,7 @@ import { Check, Download, RotateCcw, Sparkles, Upload, X } from 'lucide-react';
 import { ThemeAccent, UserProfile } from '../types';
 import { THEME_MAP } from '../data/defaults';
 import { compressImageIfNeeded } from '../utils/storage';
+import { safeJsonFetch } from '../lib/api';
 
 interface ProfileEditorProps {
   profile: UserProfile;
@@ -62,16 +63,18 @@ export function ProfileEditor({
     setGeneratingBio(true);
     try {
       const prompt = `Tulis bio singkat profesional dalam Bahasa Indonesia (maksimal 3 kalimat) untuk ${form.name}, yang bekerja sebagai ${form.title} di ${form.location}.`;
-      const res = await fetch('/api/ai/generate', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ prompt, type: 'bio' }),
-      });
-      const data = await res.json();
-      if (data.result) {
+      const { ok, data } = await safeJsonFetch<{ result?: string; error?: string }>(
+        '/api/ai/generate',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ prompt, type: 'bio' }),
+        }
+      );
+      if (ok && data.result) {
         setForm((prev) => ({ ...prev, bio: String(data.result).trim() }));
         onNotify('Draf bio berhasil dibuat.');
       } else {

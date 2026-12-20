@@ -36,6 +36,7 @@ import {
   listCobySnippetsPage,
   saveCobySnippet,
 } from '../lib/firebase';
+import { safeJsonFetch } from '../lib/api';
 import { OwnerLoginForm } from './OwnerLoginForm';
 
 type SnippetFilter = 'all' | CobySkillId;
@@ -285,22 +286,24 @@ export function HiddenTerminal({
           text: l.kind === 'input' ? l.text.replace(/^\$\s*/, '') : l.text,
         }));
 
-      const res = await fetch('/api/ai/generate', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          prompt: cleaned,
-          type: 'terminal',
-          skill,
-          context: buildWorkspaceContext(targetFile),
-          history,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || data.error) {
+      const { ok, data } = await safeJsonFetch<{ result?: string; error?: string }>(
+        '/api/ai/generate',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            prompt: cleaned,
+            type: 'terminal',
+            skill,
+            context: buildWorkspaceContext(targetFile),
+            history,
+          }),
+        }
+      );
+      if (!ok || data.error) {
         pushLines([
           {
             kind: 'error',

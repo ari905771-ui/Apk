@@ -4,6 +4,7 @@ import { BackgroundSettings } from '../types';
 
 interface EarthBackgroundProps {
   settings: BackgroundSettings;
+  paused?: boolean;
 }
 
 /**
@@ -240,11 +241,16 @@ function EarthGlobeCanvas({
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
     camera.position.set(0, 0.15, 5.1);
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      alpha: true,
-      powerPreference: 'high-performance',
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        alpha: true,
+        powerPreference: isSoftwareGl ? 'default' : 'high-performance',
+      });
+    } catch {
+      return;
+    }
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
@@ -400,7 +406,11 @@ function EarthGlobeCanvas({
     let disposed = false;
 
     const afterDraw = (cb: () => void) => {
-      const gl = renderer.getContext() as WebGL2RenderingContext;
+      const gl = renderer.getContext() as WebGL2RenderingContext | null;
+      if (!gl || typeof gl.fenceSync !== 'function') {
+        frameId = window.setTimeout(cb, 80);
+        return;
+      }
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
       const poll = () => {
@@ -464,8 +474,8 @@ function EarthGlobeCanvas({
   );
 }
 
-export function EarthBackground({ settings }: EarthBackgroundProps) {
-  if (settings.mode === 'obsidian') return null;
+export function EarthBackground({ settings, paused = false }: EarthBackgroundProps) {
+  if (settings.mode === 'obsidian' || paused) return null;
 
   if (settings.mode === 'earth') {
     return (

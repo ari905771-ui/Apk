@@ -2,8 +2,12 @@ import { initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
   User,
+  UserCredential,
+  browserLocalPersistence,
   getAuth,
   sendEmailVerification,
+  setPersistence,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -33,6 +37,7 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { CobySkillId } from '../data/cobySkills';
+import { getHostedWebAppUrl, isApkRuntime } from './api';
 
 export const OWNER_EMAIL = 'ari905771@gmail.com';
 export const SNIPPET_PAGE_SIZE = 10;
@@ -40,6 +45,10 @@ export const SNIPPET_PAGE_SIZE = 10;
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+
+void setPersistence(auth, browserLocalPersistence).catch(() => {
+  // WebView fallback keeps default memory/indexedDB persistence
+});
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -100,11 +109,12 @@ export function handleFirestoreError(
 }
 
 async function testConnection() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      console.warn('Firestore offline or unreachable in current network environment.');
     }
   }
 }
@@ -118,7 +128,97 @@ export function isVerifiedOwner(user: User | null): boolean {
   );
 }
 
+export function encodeApkAuthBridgeCode(
+  idToken?: string | null,
+  accessToken?: string | null
+): string | null {
+  if (!idToken && !accessToken) return null;
+  try {
+    const json = JSON.stringify({
+      idToken: idToken || undefined,
+      accessToken: accessToken || undefined,
+    });
+    const encoded = btoa(unescape(encodeURIComponent(json)));
+    return `ARIDOP1:${encoded}`;
+  } catch {
+    return idToken || null;
+  }
+}
+
+export function extractGoogleBridgeCode(cred: UserCredential): string | null {
+  const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
+  return encodeApkAuthBridgeCode(oauthCred?.idToken, oauthCred?.accessToken);
+}
+
+export async function signInWithApkBridgeCode(rawInput: string): Promise<UserCredential> {
+  let token = rawInput.trim();
+  if (!token) {
+    throw new Error('Kode login APK kosong.');
+  }
+
+  // Extract token if full deep-link URL was pasted
+  if (/^com\.apk\.heckking:\/\//i.test(token) || token.includes('token=')) {
+    try {
+      const normalized = token.replace(/^com\.apk\.heckking:\/\//i, 'https://apk.local/');
+      const parsedUrl = new URL(normalized);
+      const fromQuery = parsedUrl.searchParams.get('token');
+      if (fromQuery) {
+        token = fromQuery.trim();
+      } else if (parsedUrl.hash.includes('token=')) {
+        const hashParams = new URLSearchParams(parsedUrl.hash.replace(/^#/, ''));
+        token = (hashParams.get('token') ?? token).trim();
+      }
+    } catch {
+      // Fall back to raw token string
+    }
+  }
+
+  let idToken: string | null = null;
+  let accessToken: string | null = null;
+
+  if (token.startsWith('ARIDOP1:')) {
+    try {
+      const b64 = token.slice('ARIDOP1:'.length).trim();
+      const json = decodeURIComponent(escape(atob(b64)));
+      const parsed = JSON.parse(json) as { idToken?: string; accessToken?: string };
+      idToken = parsed.idToken ?? null;
+      accessToken = parsed.accessToken ?? null;
+    } catch {
+      throw new Error('Format kode login APK tidak valid atau terpotong.');
+    }
+  } else if (token.split('.').length === 3) {
+    idToken = token;
+  } else {
+    accessToken = token;
+  }
+
+  if (!idToken && !accessToken) {
+    throw new Error('Token Google tidak ditemukan di dalam kode login.');
+  }
+
+  const credential = GoogleAuthProvider.credential(idToken, accessToken);
+  return signInWithCredential(auth, credential);
+}
+
+export function openApkAuthBridgeInBrowser(): void {
+  const bridgeUrl = `${getHostedWebAppUrl()}/?apk_auth=1`;
+  const a = document.createElement('a');
+  a.href = bridgeUrl;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
 export async function signInWithGoogle() {
+  if (isApkRuntime()) {
+    const err = new Error(
+      'Login Google di APK menggunakan Browser Web Aridop agar bebas error redirect.'
+    ) as Error & { code: string };
+    err.code = 'auth/apk-bridge-required';
+    throw err;
+  }
   return signInWithPopup(auth, googleProvider);
 }
 
@@ -135,24 +235,40 @@ export function getAuthErrorMessage(error: unknown): string {
     error && typeof error === 'object' && 'code' in error
       ? String((error as { code?: unknown }).code)
       : '';
+  const rawMessage = error instanceof Error ? error.message : String(error ?? '');
 
   switch (code) {
+    case 'auth/apk-bridge-required':
+      return 'Di dalam APK Android, gunakan "Masuk Google via Browser (APK)" atau Email & Sandi agar tidak terkena error "The requested action is invalid."';
+    case 'auth/unauthorized-domain':
+    case 'auth/operation-not-supported-in-this-environment':
+      return 'Domain WebView APK tidak diizinkan untuk popup Google. Gunakan tombol "Masuk Google via Browser (APK)" atau login Email & Sandi.';
     case 'auth/operation-not-allowed':
       return 'Login Email & Sandi belum diaktifkan di Firebase Console (Authentication → Sign-in method → Email/Password).';
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
-      return 'Email atau kata sandi salah.';
+      return 'Email, sandi, atau kode login APK tidak valid / sudah kedaluwarsa.';
     case 'auth/invalid-email':
       return 'Format alamat email tidak valid.';
     case 'auth/too-many-requests':
       return 'Terlalu banyak percobaan login. Silakan tunggu beberapa saat lalu coba lagi.';
     case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
       return 'Jendela login Google ditutup sebelum selesai.';
+    case 'auth/popup-blocked':
+      return 'Popup login Google diblokir browser. Izinkan popup atau gunakan kode login APK.';
+    case 'auth/web-storage-unsupported':
+      return 'Penyimpanan sesi browser/WebView diblokir. Aktifkan cookie/DOM storage di pengaturan.';
     case 'auth/network-request-failed':
       return 'Gagal terhubung ke server autentikasi. Periksa koneksi internet Anda.';
     default:
-      return 'Login gagal. Silakan periksa akun dan coba lagi.';
+      if (/requested action is invalid/i.test(rawMessage)) {
+        return 'Redirect popup Google ditolak di WebView APK. Gunakan tombol "Masuk Google via Browser (APK)" atau Email & Sandi.';
+      }
+      return rawMessage && !rawMessage.startsWith('Firebase:')
+        ? rawMessage
+        : 'Login gagal. Silakan periksa akun atau koneksi internet lalu coba lagi.';
   }
 }
 

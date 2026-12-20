@@ -10,7 +10,21 @@ import path from 'path';
 dotenv.config();
 
 const app = express();
+app.use((req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  if (req.method === 'OPTIONS') {
+    res.sendStatus(204);
+    return;
+  }
+  next();
+});
 app.use(express.json({ limit: '4mb' }));
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, service: 'web-aridop', timestamp: Date.now() });
+});
 
 const PORT = 3000;
 const OWNER_EMAIL = 'ari905771@gmail.com';

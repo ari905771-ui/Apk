@@ -282,10 +282,21 @@ export function GameStudio3D({
     const camera = new THREE.PerspectiveCamera(50, width / height, 0.1, 180);
     camera.position.set(14, 11, 20);
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      powerPreference: 'high-performance',
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        powerPreference: isSoftwareGl ? 'default' : 'high-performance',
+      });
+    } catch {
+      try {
+        renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'default' });
+      } catch {
+        container.innerHTML =
+          '<div style="display:flex;align-items:center;justify-content:center;height:100%;padding:24px;text-align:center;color:#a1a1aa;font-size:13px;">WebGL tidak tersedia di WebView perangkat ini. Pastikan akselerasi GPU aktif.</div>';
+        return;
+      }
+    }
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;

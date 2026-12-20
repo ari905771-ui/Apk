@@ -8,11 +8,13 @@ import { User, onAuthStateChanged } from 'firebase/auth';
 import {
   ArrowRight,
   ChevronRight,
+  Copy,
   Download,
   ExternalLink,
   Facebook,
   Globe,
   Instagram,
+  KeyRound,
   Lock,
   LogOut,
   Menu,
@@ -66,11 +68,14 @@ import {
   OWNER_EMAIL,
   auth,
   ensureOwnerMeta,
+  extractGoogleBridgeCode,
   getAuthErrorMessage,
   isVerifiedOwner,
+  signInWithApkBridgeCode,
   signInWithGoogle,
   signOutOwner,
 } from './lib/firebase';
+import { isApkRuntime, safeJsonFetch } from './lib/api';
 
 const NAV_ITEMS: { id: TabId; label: string }[] = [
   { id: 'about', label: 'Tentang' },
@@ -138,6 +143,11 @@ export default function App() {
     undefined
   );
   const [loginModalOpen, setLoginModalOpen] = useState(false);
+  const [apkAuthOverlayOpen, setApkAuthOverlayOpen] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('apk_auth') === '1';
+  });
+  const [apkBridgeCode, setApkBridgeCode] = useState<string | null>(null);
   const [ownerMenuOpen, setOwnerMenuOpen] = useState(false);
   const ownerMenuRef = useRef<HTMLDivElement | null>(null);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
@@ -219,12 +229,59 @@ export default function App() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [ownerMenuOpen]);
 
+  // Handle APK auth token arriving via deep link (com.apk.heckking://auth?token=...) or URL params
+  useEffect(() => {
+    const consumeBridgeToken = async (rawToken: string) => {
+      const cleaned = rawToken.trim();
+      if (!cleaned) return;
+      try {
+        const cred = await signInWithApkBridgeCode(cleaned);
+        if (isVerifiedOwner(cred.user)) {
+          setLoginModalOpen(false);
+          setApkAuthOverlayOpen(false);
+          notify('Login APK berhasil! Akses Admin Web Aridop aktif.');
+        } else {
+          notify(`Akun ${cred.user.email ?? 'ini'} bukan pemilik Web Aridop.`, 'error');
+        }
+      } catch (err) {
+        notify(getAuthErrorMessage(err), 'error');
+      }
+    };
+
+    const params = new URLSearchParams(window.location.search);
+    const queryToken = params.get('token');
+    if (queryToken) {
+      void consumeBridgeToken(queryToken);
+      params.delete('token');
+      const nextUrl =
+        window.location.pathname +
+        (params.toString() ? `?${params.toString()}` : '') +
+        window.location.hash;
+      window.history.replaceState({}, '', nextUrl);
+    }
+
+    const onBridgeEvent = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      if (typeof detail === 'string' && detail.trim()) {
+        void consumeBridgeToken(detail);
+      }
+    };
+    window.addEventListener('aridop-apk-auth', onBridgeEvent);
+    return () => window.removeEventListener('aridop-apk-auth', onBridgeEvent);
+  }, []);
+
   const handleSignIn = async () => {
     setSigningIn(true);
     try {
       const cred = await signInWithGoogle();
+      const bridge = extractGoogleBridgeCode(cred);
+      if (bridge) {
+        setApkBridgeCode(bridge);
+      }
       if (isVerifiedOwner(cred.user)) {
-        setLoginModalOpen(false);
+        if (!apkAuthOverlayOpen) {
+          setLoginModalOpen(false);
+        }
         notify('Berhasil masuk sebagai pemilik Web Aridop. Semua fitur terbuka.');
       } else {
         notify(
@@ -461,19 +518,21 @@ export default function App() {
     }
     setGeneratingBlog(true);
     try {
-      const res = await fetch('/api/ai/generate', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          prompt: `Tulis artikel blog singkat dan rapi dalam Bahasa Indonesia tanpa simbol markdown berlebihan tentang: ${blogForm.title}`,
-          type: 'blog',
-        }),
-      });
-      const data = await res.json();
-      if (data.result) {
+      const { ok, data } = await safeJsonFetch<{ result?: string; error?: string }>(
+        '/api/ai/generate',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            prompt: `Tulis artikel blog singkat dan rapi dalam Bahasa Indonesia tanpa simbol markdown berlebihan tentang: ${blogForm.title}`,
+            type: 'blog',
+          }),
+        }
+      );
+      if (ok && data.result) {
         setBlogForm((prev) => ({ ...prev, content: String(data.result).trim() }));
         notify('Draf artikel selesai dibuat oleh Coby.');
       } else {
@@ -563,7 +622,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#0A0A0B] text-zinc-100 flex flex-col relative">
-      <EarthBackground settings={background} />
+      <EarthBackground settings={background} paused={activeTab === 'studio'} />
       <div className="relative z-10 flex flex-col min-h-screen">
       {/* Top Bar — strict 3-zone contract */}
       <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-[#0A0A0B]/90 backdrop-blur-md">
@@ -678,6 +737,19 @@ export default function App() {
                         <TerminalSquare className="w-3.5 h-3.5 text-zinc-400" />
                         <span>Terminal &amp; Coby</span>
                       </button>
+                      {!isApkRuntime() && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOwnerMenuOpen(false);
+                            setApkAuthOverlayOpen(true);
+                          }}
+                          className="w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800 transition-colors flex items-center gap-2"
+                        >
+                          <KeyRound className="w-3.5 h-3.5 text-blue-400" />
+                          <span>Hubungkan APK Android</span>
+                        </button>
+                      )}
                     </div>
                     <div className="p-1.5 border-t border-zinc-800/80">
                       <button
@@ -1984,6 +2056,91 @@ export default function App() {
         onChangeTheme={setTheme}
         onNotify={notify}
       />
+
+      {/* APK Auth Bridge Modal (?apk_auth=1 in Browser -> Return Token to Android APK) */}
+      {apkAuthOverlayOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setApkAuthOverlayOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-[#141416] border border-zinc-800 p-6 space-y-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="font-serif text-xl text-zinc-50">
+                  Hubungkan Login Google ke APK
+                </h2>
+                <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+                  Masuk dengan Google di browser ini agar aman dari blokir WebView APK, lalu kirim atau salin kodenya ke aplikasi Android.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setApkAuthOverlayOpen(false)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800"
+                aria-label="Tutup jembatan login APK"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {!apkBridgeCode ? (
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  disabled={signingIn}
+                  onClick={() => void handleSignIn()}
+                  className={`w-full py-2.5 px-4 rounded-lg text-sm font-medium transition-colors disabled:opacity-60 ${accent.button}`}
+                >
+                  {signingIn
+                    ? 'Membuka login Google...'
+                    : user
+                    ? 'Ambil Kode Login Google Baru'
+                    : 'Login Google untuk APK'}
+                </button>
+                <p className="text-[11px] text-zinc-500 leading-relaxed">
+                  Gunakan akun pemilik <span className="font-mono text-zinc-300">{OWNER_EMAIL}</span> untuk membuka akses penuh di APK.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="rounded-xl bg-[#0A0A0B] border border-emerald-500/30 p-3 text-xs text-emerald-300">
+                  Kode login APK siap dipakai!
+                </div>
+                <a
+                  href={`com.apk.heckking://auth?token=${encodeURIComponent(apkBridgeCode)}`}
+                  className={`w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-medium transition-colors ${accent.button}`}
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  <span>Buka Kembali di APK Web Aridop</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard
+                      ?.writeText(apkBridgeCode)
+                      .then(() => notify('Kode login APK disalin! Tempel di kolom login APK.'))
+                      .catch(() => notify('Salin teks kode di kotak bawah secara manual.', 'error'));
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-zinc-100 transition-colors"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Salin Kode Login APK</span>
+                </button>
+                <textarea
+                  readOnly
+                  rows={3}
+                  value={apkBridgeCode}
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="w-full px-3 py-2 text-[11px] font-mono rounded-lg bg-[#0A0A0B] border border-zinc-800 text-zinc-300"
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Quiet Toast */}
       {toast && (
