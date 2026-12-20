@@ -1,10 +1,15 @@
-name: Build Android APK
+name: Build Android APK & Release
 
 on:
   workflow_dispatch:
   push:
     branches:
       - main
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
@@ -61,3 +66,22 @@ jobs:
         with:
           name: web-aridop-apk
           path: public/web-aridop.apk
+
+      - name: Determine Release Tag
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=v1.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Web Aridop ${{ steps.meta.outputs.tag }}
+          body: |
+            Build APK otomatis untuk **Web Aridop** (`web-aridop.apk`).
+          files: public/web-aridop.apk
+          make_latest: 'true'
