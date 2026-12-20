@@ -42,17 +42,22 @@ jobs:
           npm run lint
           npx eslint firestore.rules
 
+      - name: Package AppMint root ZIP (public/app.zip)
+        run: npm run build:zip
+
       - name: Build production web bundle
         run: npm run build
 
       - name: Verify server entrypoint syntax
         run: node --check server.ts
 
-      - name: Upload dist artifact
+      - name: Upload dist and app.zip artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: web-dist
-          path: dist
+          name: web-dist-and-appmint-zip
+          path: |
+            dist
+            public/app.zip
 
   build-apk:
     name: Build APK (Android 10 - 17+) & Publish Release
@@ -127,9 +132,10 @@ jobs:
 
           ls -la "$SDK_ROOT/platforms" || true
 
-      - name: Install dependencies & build web assets
+      - name: Install dependencies, package app.zip & build web assets
         run: |
           npm install --legacy-peer-deps --no-audit --no-fund
+          npm run build:zip
           npm run build
 
       - name: Prepare Android project (com.apk.heckking, minSdk 29 / Android 10 - 17+)
@@ -183,23 +189,25 @@ jobs:
           mkdir -p public
           cp android/app/build/outputs/apk/debug/app-debug.apk public/web-aridop.apk
           test -s public/web-aridop.apk
-          ls -lh public/web-aridop.apk
+          ls -lh public/web-aridop.apk public/app.zip
 
-      - name: Upload APK Artifact
+      - name: Upload APK & app.zip Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: web-aridop-apk
-          path: public/web-aridop.apk
+          path: |
+            public/web-aridop.apk
+            public/app.zip
 
-      - name: Commit APK to public folder (best effort)
+      - name: Commit APK & app.zip to public folder (best effort)
         if: github.ref_type == 'branch'
         continue-on-error: true
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f public/web-aridop.apk
+          git add -f public/web-aridop.apk public/app.zip
           if ! git diff --cached --quiet; then
-            git commit -m "chore: update public/web-aridop.apk [skip ci]"
+            git commit -m "chore: update public/web-aridop.apk and public/app.zip [skip ci]"
             git pull --rebase origin "${GITHUB_REF_NAME}" || true
             git push
           fi
@@ -213,7 +221,7 @@ jobs:
             echo "tag=v1.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Publish APK to GitHub Releases
+      - name: Publish APK & app.zip to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
@@ -221,6 +229,9 @@ jobs:
           body: |
             Build APK otomatis untuk **Web Aridop** (`com.apk.heckking`).
             Kompatibel dengan **Android 10 hingga Android 17+** (`minSdkVersion = 29`).
-          files: public/web-aridop.apk
+            Juga menyertakan `app.zip` siap build untuk AppMint (`package.json` dan `index.html` langsung di root ZIP).
+          files: |
+            public/web-aridop.apk
+            public/app.zip
           overwrite_files: true
           make_latest: 'true'

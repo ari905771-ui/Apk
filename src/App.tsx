@@ -1527,6 +1527,16 @@ export default function App() {
             <span>
               © {new Date().getFullYear()} {profile.siteName}
             </span>
+            <a
+              href="/app.zip"
+              download="app.zip"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-zinc-800 bg-[#141416] text-xs text-zinc-300 hover:text-zinc-100 hover:border-zinc-700 transition-colors whitespace-nowrap"
+              aria-label="Unduh app.zip siap build untuk AppMint"
+              title="Unduh app.zip (index.html & package.json di root)"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>app.zip</span>
+            </a>
             <button
               type="button"
               onClick={() => setBgModalOpen(true)}
