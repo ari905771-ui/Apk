@@ -2,6 +2,6 @@
 <resources>
     <string name="app_name">Web Aridop</string>
     <string name="title_activity_main">Web Aridop</string>
-    <string name="package_name">com.aridop.web</string>
-    <string name="custom_url_scheme">com.aridop.web</string>
+    <string name="package_name">com.apk.heckking</string>
+    <string name="custom_url_scheme">com.apk.heckking</string>
 </resources>

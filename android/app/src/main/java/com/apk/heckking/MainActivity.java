@@ -1,4 +1,4 @@
-package com.aridop.web;
+package com.apk.heckking;
 
 import com.getcapacitor.BridgeActivity;
 
